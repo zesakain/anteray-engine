@@ -25,14 +25,16 @@ jobs:
         shell: bash
         run: |
           DATE_TAG="$(date -u +%Y-%m-%d)"
+          SHORT_SHA="${GITHUB_SHA::7}"
+          RELEASE_ID="${DATE_TAG}-${SHORT_SHA}"
           if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
             TAG_NAME="${GITHUB_REF_NAME}"
           else
-            TAG_NAME="release-${DATE_TAG}"
+            TAG_NAME="release-${RELEASE_ID}"
           fi
-          echo "date_tag=${DATE_TAG}" >> "$GITHUB_OUTPUT"
+          echo "date_tag=${RELEASE_ID}" >> "$GITHUB_OUTPUT"
           echo "tag_name=${TAG_NAME}" >> "$GITHUB_OUTPUT"
-          echo "release_name=ANTERAY ENGINE ${DATE_TAG}" >> "$GITHUB_OUTPUT"
+          echo "release_name=ANTERAY ENGINE ${DATE_TAG} (${SHORT_SHA})" >> "$GITHUB_OUTPUT"
 
   build-windows:
     name: Build Windows Release (.zip)
