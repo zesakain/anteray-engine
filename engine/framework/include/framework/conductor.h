@@ -67,7 +67,7 @@ public:
     Conductor(const Conductor&) = delete;
     Conductor& operator=(const Conductor&) = delete;
     Conductor(Conductor&&) noexcept = default;
-    Conductor& operator=(Conductor&&) noexcept = default;
+    Conductor& operator=(Conductor&&) noexcept = delete;
 
     /// Activates the initial mode slot and enables corresponding system groups.
     ///
