@@ -32,7 +32,7 @@ The engine contains functional implementations across core systems, rendering, p
   - Lock-free work-stealing `JobSystem` with job dependencies.
   - Ring-buffer logger and monotonic high-resolution clock domains (`WorldClock`, `ActionClock`, `UiClock`).
 - **Platform & Hardware Abstraction**:
-  - SDL3 platform backend for windowing, OS event dispatch, and input handling.
+  - Cross-platform **Linux** and **Windows** support with dedicated `win32`/`linux` host OS backends (`host_os`) and SDL3 windowing, OS event dispatch, and input snapshotting.
   - Abstract RHI (`RhiDevice`, `RhiCommandList`, buffers, textures, samplers, pipelines, shaders, descriptor sets).
   - Headless `NullDevice` for offscreen simulation testing and CI without a GPU.
   - Vulkan 1.3 dynamic rendering backend (`VulkanDevice`, `VulkanCommandList` with multi-slot submission tracking and deferred staging/resource reclamation, dedicated `VulkanMemoryManager`).
@@ -48,11 +48,12 @@ The engine contains functional implementations across core systems, rendering, p
   - Two-State `Conductor` runtime coordinating active and standby `Mode` lifecycles with transition time dilation.
   - Jolt Physics integration (`PhysicsWorld`) with fixed-timestep simulation and bidirectional ECS component synchronization (`PhysicsTransformComponent`, `RigidBodyComponent`, `ColliderComponent`).
   - Skeletal animation evaluation system (`Skeleton`, `AnimationClip`, `SkeletalEvaluator`) evaluating joint matrices on CPU.
-  - Sandboxed Lua 5.4 scripting engine with bounded memory allocations, instruction step limits, and ECS bindings.
+  - Sandboxed Lua 5.4 scripting engine with bounded memory allocations, instruction step limits, ECS bindings, and Two-State Conductor bridge.
   - RmlUi 6.0 runtime UI system with custom RHI render interface and unscaled real-time clock domain.
-  - `RuntimeSession` orchestrating simulation lifecycles with an isolated, in-memory `RuntimeWorld` cloned from the authoring `EditWorld`.
+  - `RuntimeSession`, `GameplayInputSystem`, `ThirdPersonCharacterTemplate`, and versioned `.anteray_prefab` / `.anteray` (legacy `.hikari`) JSON serialization.
   - `AsyncSceneLoader`: scheduler-driven, budget-aware multi-stage scene loading over `JobSystem` with worker-isolated mesh staging, bounded texture decode backpressure, cancellation safety, and per-phase telemetry.
-  - Native `.anteray` (and legacy `.hikari`) versioned JSON scene serialization (`SceneSerializer`), including embedded graphics, lighting, and shadow settings.
+- **ANTERAY Hub** (`ANTERAY_BUILD_HUB=ON`):
+  - Standalone project manager (`anteray_hub`) for `.anteray-project` creation, built-in templates (including Third-Person Character), recent projects, and detached engine/editor launching.
 - **3D Asset Pipeline**:
   - glTF 2.0 (`.gltf`) and Binary glTF (`.glb`) importers (`GltfImporter`, `GltfSceneImporter`) via vendored `cgltf` (v1.14), supporting scene hierarchy, PBR metallic-roughness/extensions, and embedded or external textures decoded via `stb`.
   - Wavefront OBJ (`.obj`) asset importer (`ObjImporter`).
@@ -80,7 +81,7 @@ The engine contains functional implementations across core systems, rendering, p
 | **GPU Memory** | Dedicated `VulkanMemoryManager` | Implemented (custom sub-allocation) |
 | **Render Graph** | Custom DAG pass scheduler | Implemented |
 | **Asset Import** | `cgltf` (v1.14), `stb` image decoder, custom OBJ loader | Integrated into `AssetManager` & importers |
-| **File Dialogs** | `tinyfiledialogs` | Integrated for native asset import picker |
+| **File Dialogs** | SDL3 Native Dialogs (`SDL_ShowOpenFileDialog`) | Integrated for native asset import picker |
 | **Scripting** | Lua 5.4 (Sandboxed C API with memory bounds) | Integrated (direct C API used; `sol2` omitted due to `-fno-exceptions`) |
 | **Game UI** | RmlUi 6.0 (via FetchContent) | Integrated with custom RHI render interface |
 | **Editor UI** | Dear ImGui `v1.91.8-docking` (via FetchContent) | Integrated (`ANTERAY_BUILD_EDITOR=ON`) |
@@ -107,7 +108,7 @@ The engine contains functional implementations across core systems, rendering, p
 ├── AGENTS.md                   # Authoritative engineering guidelines and rules
 ├── engine/                     # Core engine subsystems (never depends on game/editor)
 │   ├── core/                   # Allocators, job system, math, logging, handles, Result
-│   ├── platform/               # SDL3 windowing, events, input snapshotting
+│   ├── platform/               # SDL3 windowing, input snapshotting, and src/{win32,linux} host OS backends
 │   ├── rhi/                    # Abstract RHI, Null backend, Vulkan 1.3 dynamic backend
 │   ├── render/                 # RenderGraph, SceneRenderer, PBR/IBL/CSM/GI/TAA/PostProcess, AssetManager, importers
 │   ├── world/                  # Shared World, Flecs ECS integration, hierarchy propagation, system gating
@@ -120,6 +121,7 @@ The engine contains functional implementations across core systems, rendering, p
 ├── editor/                     # Dear ImGui visual editor & IDE (ANTERAY_BUILD_EDITOR)
 │   ├── include/editor/         # Editor public interfaces, theme tokens, preferences, selection service
 │   └── src/                    # EditorEngine, WorkspaceManager, panels (Viewport, Hierarchy, Inspector, Settings, etc.)
+├── hub/                        # ANTERAY Hub standalone project launcher & template manager (ANTERAY_BUILD_HUB)
 ├── assets/                     # Models (.glb, .obj), benchmark scenes (.hikari), Lua scripts, GLSL shaders
 ├── data/                       # Runtime game data (placeholder directory)
 ├── docs/                       # Architecture documentation, ADRs, GPU notes, error catalog
@@ -136,23 +138,32 @@ The engine contains functional implementations across core systems, rendering, p
 ### Prerequisites
 
 - **Compiler**: C++20 compliant compiler:
-  - GCC >= 12 (Linux)
-  - Clang >= 15 (Linux)
+  - GCC >= 12 or Clang >= 15 (Linux)
+  - Clang (`clang-cl`) or MSVC 2022+ (Windows)
 - **Build Tools**: CMake >= 3.25, Ninja.
 - **System Libraries (Linux)**:
   - Vulkan SDK / loader and driver with Vulkan 1.3 support.
   - SDL3 development libraries.
   - FreeType development libraries (`libfreetype6-dev` / `freetype2`).
   - Platform libraries: `libasound2-dev`, `libpulse-dev`, `libx11-dev`, `libwayland-dev`.
+- **Dependencies (Windows)**:
+  - Vulkan SDK (with Vulkan 1.3 driver).
+  - `vcpkg`: `sdl3[vulkan]:x64-windows` and `freetype:x64-windows`.
 
 ### Build & Test Commands
 
 ```bash
-# 1. Configure and build the visual editor
-cmake --preset editor
+# Linux: Configure, build, and test the visual editor (+ Hub)
+cmake --preset editor -DANTERAY_BUILD_HUB=ON
 cmake --build --preset editor
+ctest --preset editor --output-on-failure
+```
 
-# 2. Run the test suite
+```powershell
+# Windows (inside VS Developer Command Prompt / vcvars64, with LLVM & vcpkg):
+cmake --preset editor -DCMAKE_TOOLCHAIN_FILE=C:/vcpkg/scripts/buildsystems/vcpkg.cmake `
+  -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl -DANTERAY_BUILD_HUB=ON
+cmake --build --preset editor
 ctest --preset editor --output-on-failure
 ```
 
@@ -189,15 +200,16 @@ All presets inherit `ANTERAY_WARNINGS_AS_ERRORS=ON` and use the Ninja generator:
 
 ## 7. Testing and Validation
 
-CTest registers **58** core test suites in non-editor presets (`debug`, `release`, `profile`, `asan`, `tsan`) and **63** total test suites when `ANTERAY_BUILD_EDITOR=ON` (`editor` preset):
+CTest registers **64** core test suites in non-editor presets (`debug`, `release`, `profile`, `asan`, `tsan`) and **69** total test suites when `ANTERAY_BUILD_EDITOR=ON` (`editor` preset):
 
 - **Core Primitives**: `smoke_test`, `result_test`, `assert_test`, `linear_allocator_test`, `arena_allocator_test`, `pool_allocator_test`, `generational_handle_test`, `time_test`, `log_test`, `slot_map_test`, `id_test`, `event_test`, `json_test`, `job_system_test`, `math_test`.
 - **Platform & RHI**: `platform_test`, `null_rhi_test`, `vulkan_rhi_test` (validates physical GPU selection, offscreen/swapchain dynamic rendering, and pipeline compatibility).
-- **World, Simulation & Framework**: `world_test`, `hierarchy_test`, `transform_propagation_test`, `conductor_test`, `shared_world_conductor_test`, `clock_domain_test`, `scene_test`, `async_scene_loader_test`, `runtime_session_test`, `conductor_stress_test`.
+- **World, Simulation & Framework**: `world_test`, `hierarchy_test`, `transform_propagation_test`, `conductor_test`, `shared_world_conductor_test`, `clock_domain_test`, `scene_test`, `async_scene_loader_test`, `runtime_session_test`, `prefab_and_character_test`, `character_controller_test`, `gameplay_input_test`, `conductor_script_test`, `third_person_character_template_test`, `conductor_stress_test`.
 - **Render, Lighting & Assets**: `render_graph_test`, `image_decoder_test`, `environment_map_test`, `irradiance_probe_test`, `mesh_test`, `asset_manager_test`, `glTF_importer_test`, `gltf_scene_importer_test`, `scene_renderer_test`, `textured_mesh_render_test`, `material_descriptor_test`, `sampler_and_texture_quality_test`, `gltf_material_extensions_test`, `advanced_pbr_pipeline_test`, `texture_residency_test`, `pbr_render_test`, `lighting_render_test`, `shadow_cascade_test`, `post_process_test`, `sponza_benchmark_test`, `graphics_settings_test`, `ibl_render_test`, `lighting_upgrade_test`, `gi_render_test`, `reflection_and_temporal_test`, `taa_test`.
-- **Subsystems**: `physics_test`, `anim_test`, `script_test`, `ui_test`.
+- **Subsystems & Hub**: `physics_test`, `anim_test`, `script_test`, `ui_test`, `hub_test`.
 - **Editor Tooling** (`editor` preset): `editor_test`, `content_browser_test`, `script_editor_test`, `editor_preferences_test`, `graphics_settings_apply_test`.
 
-### Validation Baseline
-- Real-machine Vulkan testing is verified on Linux under Wayland/Xwayland on NVIDIA hardware (`NVIDIA P106-100`).
+### Validation Baseline & Releases
+- Real-machine Vulkan testing is verified on Linux (Wayland/Xwayland, NVIDIA `P106-100`) and Windows x64 (`clang-cl` 23.1.6, Vulkan 1.4, NVIDIA `P106-100`).
 - Headless execution runs in CI on x86_64 using `NullDevice` without GPU dependencies.
+- Automated dated releases (`.github/workflows/release.yml`) publish Windows `.zip` binaries and Linux `.AppImage` packages.
