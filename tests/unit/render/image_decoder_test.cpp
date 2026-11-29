@@ -131,7 +131,8 @@ static int testDecodeFromMemoryJpeg() {
 }
 
 static int testDecodeFromFile() {
-    const std::string tempFile = "/tmp/hikari_test_sample.bmp";
+    const std::string tempFile =
+        (std::filesystem::temp_directory_path() / "hikari_test_sample.bmp").string();
     auto bmpData = create2x2Bmp();
     {
         std::ofstream out(tempFile, std::ios::binary);

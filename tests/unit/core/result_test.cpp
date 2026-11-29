@@ -28,12 +28,9 @@ struct MoveOnly {
 };
 
 // Simple non-throwing assertion helper for tests
-bool testFailed = false;
-
 #define TEST_CHECK(condition)                                                                      \
     do {                                                                                           \
         if (!(condition)) {                                                                        \
-            testFailed = true;                                                                     \
             return 1;                                                                              \
         }                                                                                          \
     } while (false)

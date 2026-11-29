@@ -12,6 +12,7 @@
 
 #include <cmath>
 #include <iostream>
+#include <string>
 
 using namespace eng;
 using namespace eng::world;

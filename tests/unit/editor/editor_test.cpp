@@ -237,7 +237,9 @@ static void testWorkspacePersistenceAndRecovery() {
     TEST_CHECK(devRes.hasValue());
     auto nullDevice = std::move(devRes.value());
 
-    const char* testIniPath = "/tmp/hikari_test_workspace.ini";
+    const std::filesystem::path tempDir = std::filesystem::temp_directory_path();
+    const std::string testIniPathStr = (tempDir / "hikari_test_workspace.ini").string();
+    const char* testIniPath = testIniPathStr.c_str();
     (void)std::remove(testIniPath);
 
     EditorEngine editor;
@@ -257,7 +259,8 @@ static void testWorkspacePersistenceAndRecovery() {
     TEST_CHECK(editor.getWorkspaceManager().isLayoutResetPending());
 
     // 4. Test recovery from corrupted / empty file
-    const char* corruptIniPath = "/tmp/hikari_corrupt_workspace.ini";
+    const std::string corruptIniPathStr = (tempDir / "hikari_corrupt_workspace.ini").string();
+    const char* corruptIniPath = corruptIniPathStr.c_str();
     {
         std::ofstream corruptFile(corruptIniPath);
         corruptFile << "bad";
@@ -950,6 +953,7 @@ static void testInspectorComponentManagementLifecycle() {
 
     // 3. Add RigidBodyComponent
     e.set<physics::RigidBodyComponent>({
+        .bodyHandle = {},
         .motionType = physics::MotionType::Kinematic,
         .collisionLayer = physics::CollisionLayer::kMoving,
     });
@@ -1048,6 +1052,7 @@ static void testTransformAndPhysicsPropertyEditing() {
 
     // 2. RigidBody motion type & layer modification
     e.set<physics::RigidBodyComponent>({
+        .bodyHandle = {},
         .motionType = physics::MotionType::Static,
         .collisionLayer = physics::CollisionLayer::kNonMoving,
     });
@@ -1209,7 +1214,8 @@ static void testWorkspaceSceneLifecycleAndFileOperations() {
     TEST_CHECK(selection.isSelected(e1));
 
     // 3. Save Scene to file
-    const std::string testScenePath = "/tmp/hikari_editor_test_scene.hikari";
+    const std::filesystem::path tempDir = std::filesystem::temp_directory_path();
+    const std::string testScenePath = (tempDir / "hikari_editor_test_scene.hikari").string();
     std::filesystem::remove(testScenePath);
 
     wm.markSceneDirty();
@@ -1238,7 +1244,8 @@ static void testWorkspaceSceneLifecycleAndFileOperations() {
     TEST_CHECK(restoredEntities.size() == 2);
 
     // 6. Failed Open Scene (non-existent file) does not corrupt state
-    bool badOpenOk = wm.openScene(world, "/tmp/non_existent_scene_file.hikari", &selection);
+    const std::string missingScenePath = (tempDir / "non_existent_scene_file.hikari").string();
+    bool badOpenOk = wm.openScene(world, missingScenePath.c_str(), &selection);
     TEST_CHECK(!badOpenOk);
     // World still has its 2 entities
     TEST_CHECK(world.getAllEntities().size() == 2);

@@ -182,6 +182,7 @@ void testInputMovementCameraAndConductorCompatibility() {
     world.setComponent(ground, TransformComponent{groundTr});
     world.setComponent(ground, physics::PhysicsTransformComponent{groundTr});
     world.setComponent(ground, physics::RigidBodyComponent{
+                                   .bodyHandle = {},
                                    .motionType = physics::MotionType::Static,
                                    .collisionLayer = physics::CollisionLayer::kNonMoving,
                                });

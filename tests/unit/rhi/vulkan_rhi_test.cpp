@@ -266,11 +266,13 @@ static int testVulkanCommandRecordingAndSubmission() {
 }
 
 static int testVulkanRealSwapchainPresentation() {
+#if !defined(_WIN32) && !defined(__APPLE__)
     // Only execute if a desktop display server is available
     if (std::getenv("DISPLAY") == nullptr && std::getenv("WAYLAND_DISPLAY") == nullptr) {
         std::cout << "No display server detected; skipping real GPU presentation test\n";
         return 0;
     }
+#endif
 
     eng::platform::PlatformConfig platConfig{.headless = false};
     auto platRes = eng::platform::createPlatform(platConfig);
