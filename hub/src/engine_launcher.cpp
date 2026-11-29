@@ -218,7 +218,8 @@ Result<uint64_t> EngineLauncher::launchDetached(const std::filesystem::path& exe
     STARTUPINFOA si{};
     si.cb = sizeof(si);
     PROCESS_INFORMATION pi{};
-    const char* cwdPtr = workingDir.empty() ? nullptr : workingDir.string().c_str();
+    const std::string cwdStr = workingDir.string();
+    const char* cwdPtr = cwdStr.empty() ? nullptr : cwdStr.c_str();
     if (!CreateProcessA(nullptr, cmdLine.data(), nullptr, nullptr, FALSE,
                         DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP, nullptr, cwdPtr, &si, &pi)) {
         return Error{.code = ErrorCode::InvalidState, .message = "CreateProcessA failed"};

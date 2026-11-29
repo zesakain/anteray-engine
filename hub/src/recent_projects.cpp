@@ -44,22 +44,44 @@ bool pathsMatch(const std::filesystem::path& a, const std::filesystem::path& b) 
 } // namespace
 
 std::filesystem::path RecentProjectsStore::defaultStoragePath() {
+#if defined(_WIN32)
+    if (const char* appData = std::getenv("APPDATA"); appData != nullptr && appData[0] != '\0') {
+        return std::filesystem::path(appData) / "anteray" / "hub_recent_projects.json";
+    }
+    if (const char* userProfile = std::getenv("USERPROFILE");
+        userProfile != nullptr && userProfile[0] != '\0') {
+        return std::filesystem::path(userProfile) / "AppData" / "Roaming" / "anteray" /
+               "hub_recent_projects.json";
+    }
+#else
     if (const char* xdg = std::getenv("XDG_CONFIG_HOME"); xdg != nullptr && xdg[0] != '\0') {
         return std::filesystem::path(xdg) / "anteray" / "hub_recent_projects.json";
     }
     if (const char* home = std::getenv("HOME"); home != nullptr && home[0] != '\0') {
         return std::filesystem::path(home) / ".config" / "anteray" / "hub_recent_projects.json";
     }
+#endif
     return std::filesystem::current_path() / "hub_recent_projects.json";
 }
 
 std::filesystem::path RecentProjectsStore::legacyStoragePath() {
+#if defined(_WIN32)
+    if (const char* appData = std::getenv("APPDATA"); appData != nullptr && appData[0] != '\0') {
+        return std::filesystem::path(appData) / "hikari" / "hub_recent_projects.json";
+    }
+    if (const char* userProfile = std::getenv("USERPROFILE");
+        userProfile != nullptr && userProfile[0] != '\0') {
+        return std::filesystem::path(userProfile) / "AppData" / "Roaming" / "hikari" /
+               "hub_recent_projects.json";
+    }
+#else
     if (const char* xdg = std::getenv("XDG_CONFIG_HOME"); xdg != nullptr && xdg[0] != '\0') {
         return std::filesystem::path(xdg) / "hikari" / "hub_recent_projects.json";
     }
     if (const char* home = std::getenv("HOME"); home != nullptr && home[0] != '\0') {
         return std::filesystem::path(home) / ".config" / "hikari" / "hub_recent_projects.json";
     }
+#endif
     return std::filesystem::current_path() / "hub_recent_projects.json";
 }
 
