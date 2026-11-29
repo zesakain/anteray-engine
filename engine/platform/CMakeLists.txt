@@ -4,10 +4,18 @@
 
 find_package(SDL3 CONFIG REQUIRED)
 
-add_library(engine_platform STATIC
+set(ANTERAY_PLATFORM_SOURCES
     src/sdl_platform.cpp
     src/sdl_window.cpp
 )
+
+if(WIN32)
+    list(APPEND ANTERAY_PLATFORM_SOURCES src/win32/win32_host_os.cpp)
+else()
+    list(APPEND ANTERAY_PLATFORM_SOURCES src/linux/linux_host_os.cpp)
+endif()
+
+add_library(engine_platform STATIC ${ANTERAY_PLATFORM_SOURCES})
 add_library(anteray::engine_platform ALIAS engine_platform)
 
 target_include_directories(engine_platform

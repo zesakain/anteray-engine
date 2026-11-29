@@ -4,9 +4,10 @@
 #include "sdl_platform.h"
 
 #include "core/assert.h"
+#include "platform/host_os.h"
 #include "sdl_window.h"
 
-#include <cstdlib>
+#include <algorithm>
 
 namespace eng::platform {
 
@@ -272,22 +273,10 @@ void SdlPlatform::shutdown() {
 }
 
 Result<std::unique_ptr<Platform>> createPlatform(const PlatformConfig& config) {
-    bool isHeadlessEnv = false;
-#if !defined(_WIN32) && !defined(__APPLE__)
-    // NOLINTNEXTLINE(concurrency-mt-unsafe): std::getenv executed during single-threaded startup
-    const char* displayEnv = std::getenv("DISPLAY");
-    // NOLINTNEXTLINE(concurrency-mt-unsafe): std::getenv executed during single-threaded startup
-    const char* waylandEnv = std::getenv("WAYLAND_DISPLAY");
-    isHeadlessEnv = (displayEnv == nullptr && waylandEnv == nullptr);
-#endif
+    const bool isHeadlessEnv = host::shouldForceHeadlessEnvironment();
     if (config.headless || isHeadlessEnv) {
         SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");
-#ifdef __linux__
-        // In headless mode (CI / headless simulation tests), disable desktop session D-Bus
-        // connection to avoid third-party libdbus lock-order-inversion false positives.
-        // NOLINTNEXTLINE(concurrency-mt-unsafe): setenv executed during single-threaded startup
-        ::setenv("DBUS_SESSION_BUS_ADDRESS", "disabled:", 1);
-#endif
+        host::configureHeadlessEnvironment();
     }
 
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD)) {
