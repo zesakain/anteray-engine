@@ -14,6 +14,11 @@ namespace {
 
 ThemeType s_activeThemeType = ThemeType::Dark;
 ThemeColors s_activeColors = ThemeColors::anterayDark();
+ImFont* s_bodyFont = nullptr;
+ImFont* s_headingFont = nullptr;
+ImFont* s_secondaryFont = nullptr;
+ImFont* s_monoFont = nullptr;
+int s_pushedFontDepth = 0;
 
 inline ImVec4 toImVec4(const Color4f& c) noexcept {
     return ImVec4(c.r, c.g, c.b, c.a);
@@ -70,10 +75,10 @@ void applyEditorTheme(const ThemeColors& colors) {
     imColors[ImGuiCol_MenuBarBg] = toImVec4(colors.backgroundApp);
 
     // Scrollbars & grabs
-    imColors[ImGuiCol_ScrollbarBg] = toImVec4(colors.backgroundDarkest);
-    imColors[ImGuiCol_ScrollbarGrab] = toImVec4(colors.surfaceElevated);
-    imColors[ImGuiCol_ScrollbarGrabHovered] = toImVec4(colors.buttonHovered);
-    imColors[ImGuiCol_ScrollbarGrabActive] = toImVec4(colors.buttonActive);
+    imColors[ImGuiCol_ScrollbarBg] = toImVec4(colors.scrollbarTrack);
+    imColors[ImGuiCol_ScrollbarGrab] = toImVec4(colors.scrollbarThumb);
+    imColors[ImGuiCol_ScrollbarGrabHovered] = toImVec4(colors.scrollbarThumbHovered);
+    imColors[ImGuiCol_ScrollbarGrabActive] = toImVec4(colors.scrollbarThumbActive);
 
     // Interactive controls & selections
     imColors[ImGuiCol_CheckMark] = toImVec4(colors.accentPrimary);
@@ -88,9 +93,9 @@ void applyEditorTheme(const ThemeColors& colors) {
     imColors[ImGuiCol_HeaderHovered] = toImVec4(colors.buttonHovered);
     imColors[ImGuiCol_HeaderActive] = toImVec4(colors.accentPrimary);
 
-    imColors[ImGuiCol_Separator] = toImVec4(colors.borderSubtle);
-    imColors[ImGuiCol_SeparatorHovered] = toImVec4(colors.accentPrimary);
-    imColors[ImGuiCol_SeparatorActive] = toImVec4(colors.accentHovered);
+    imColors[ImGuiCol_Separator] = toImVec4(colors.splitterNormal);
+    imColors[ImGuiCol_SeparatorHovered] = toImVec4(colors.splitterHovered);
+    imColors[ImGuiCol_SeparatorActive] = toImVec4(colors.splitterActive);
 
     imColors[ImGuiCol_ResizeGrip] = ImVec4(0.0F, 0.0F, 0.0F, 0.0F);
     imColors[ImGuiCol_ResizeGripHovered] = toImVec4(colors.accentPrimary);
@@ -140,14 +145,15 @@ void applyEditorTheme(const ThemeColors& colors) {
     style.FrameBorderSize = ThemeMetrics::kFrameBorderSize;
     style.TabBorderSize = ThemeMetrics::kTabBorderSize;
 
-    style.WindowPadding = ImVec2(8.0F, 8.0F);
-    style.FramePadding = ImVec2(6.0F, 4.0F);
-    style.ItemSpacing = ImVec2(6.0F, 5.0F);
-    style.ItemInnerSpacing = ImVec2(5.0F, 4.0F);
-    style.CellPadding = ImVec2(6.0F, 4.0F);
-    style.IndentSpacing = 14.0F;
-    style.ScrollbarSize = 10.0F;
-    style.GrabMinSize = 9.0F;
+    style.WindowPadding = ImVec2(ThemeMetrics::kWindowPaddingX, ThemeMetrics::kWindowPaddingY);
+    style.FramePadding = ImVec2(ThemeMetrics::kFramePaddingX, ThemeMetrics::kFramePaddingY);
+    style.ItemSpacing = ImVec2(ThemeMetrics::kItemSpacingX, ThemeMetrics::kItemSpacingY);
+    style.ItemInnerSpacing =
+        ImVec2(ThemeMetrics::kItemInnerSpacingX, ThemeMetrics::kItemInnerSpacingY);
+    style.CellPadding = ImVec2(ThemeMetrics::kCellPaddingX, ThemeMetrics::kCellPaddingY);
+    style.IndentSpacing = ThemeMetrics::kIndentSpacing;
+    style.ScrollbarSize = ThemeMetrics::kScrollbarSize;
+    style.GrabMinSize = ThemeMetrics::kGrabMinSize;
 }
 
 ThemeType getActiveThemeType() noexcept {
@@ -186,8 +192,19 @@ ThemeType themeTypeFromName(std::string_view name) noexcept {
 bool loadEditorFonts(float fontScale) {
     ImGuiIO& io = ImGui::GetIO();
     io.Fonts->Clear();
+    s_bodyFont = nullptr;
+    s_headingFont = nullptr;
+    s_secondaryFont = nullptr;
+    s_monoFont = nullptr;
 
-    const float baseFontSize = 14.0F * (fontScale > 0.0F ? fontScale : 1.0F);
+    const float clampedScale =
+        (fontScale >= ThemeTypography::kMinFontScale && fontScale <= ThemeTypography::kMaxFontScale)
+            ? fontScale
+            : 1.0F;
+    const float bodySize = ThemeTypography::kBodySize * clampedScale;
+    const float headingSize = ThemeTypography::kHeadingSize * clampedScale;
+    const float secondarySize = ThemeTypography::kSecondarySize * clampedScale;
+    const float monoSize = ThemeTypography::kMonospaceSize * clampedScale;
 
     static const ImWchar glyphRanges[] = {
         0x0020, 0x00FF, // Basic Latin + Latin Supplement
@@ -200,7 +217,9 @@ bool loadEditorFonts(float fontScale) {
         0,
     };
 
-    const char* candidatePaths[] = {
+    const char* uiFontCandidates[] = {
+        "C:/Windows/Fonts/segoeui.ttf",
+        "C:/Windows/Fonts/arial.ttf",
         "/usr/share/fonts/noto/NotoSans-Regular.ttf",
         "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
         "/usr/share/fonts/liberation/LiberationSans-Regular.ttf",
@@ -209,20 +228,88 @@ bool loadEditorFonts(float fontScale) {
         "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
     };
 
-    for (const char* path : candidatePaths) {
-        std::ifstream f(path);
+    const char* monoFontCandidates[] = {
+        "C:/Windows/Fonts/consola.ttf",
+        "/usr/share/fonts/noto/NotoSansMono-Regular.ttf",
+        "/usr/share/fonts/truetype/noto/NotoSansMono-Regular.ttf",
+        "/usr/share/fonts/TTF/DejaVuSansMono.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+        "/usr/share/fonts/truetype/liberation/LiberationMono-Regular.ttf",
+    };
+
+    const char* loadedUiPath = nullptr;
+    for (const char* path : uiFontCandidates) {
+        std::ifstream f(path, std::ios::binary);
         if (f.good()) {
-            ImFont* font = io.Fonts->AddFontFromFileTTF(path, baseFontSize, nullptr, glyphRanges);
-            if (font != nullptr) {
-                ENG_LOG_INFO("Editor", "Loaded desktop UI font from system");
-                return true;
+            loadedUiPath = path;
+            break;
+        }
+    }
+
+    if (loadedUiPath != nullptr) {
+        s_bodyFont = io.Fonts->AddFontFromFileTTF(loadedUiPath, bodySize, nullptr, glyphRanges);
+        s_headingFont =
+            io.Fonts->AddFontFromFileTTF(loadedUiPath, headingSize, nullptr, glyphRanges);
+        s_secondaryFont =
+            io.Fonts->AddFontFromFileTTF(loadedUiPath, secondarySize, nullptr, glyphRanges);
+    }
+
+    for (const char* path : monoFontCandidates) {
+        std::ifstream f(path, std::ios::binary);
+        if (f.good()) {
+            s_monoFont = io.Fonts->AddFontFromFileTTF(path, monoSize, nullptr, glyphRanges);
+            if (s_monoFont != nullptr) {
+                break;
             }
         }
     }
 
-    io.Fonts->AddFontDefault();
+    if (s_bodyFont != nullptr) {
+        io.FontDefault = s_bodyFont;
+        ENG_LOG_INFO("Editor", "Loaded ANTERAY Editor typography hierarchy from system fonts");
+        return true;
+    }
+
+    s_bodyFont = io.Fonts->AddFontDefault();
+    s_headingFont = s_bodyFont;
+    s_secondaryFont = s_bodyFont;
+    s_monoFont = s_bodyFont;
     ENG_LOG_WARN("Editor", "No system TTF fonts found; using default Dear ImGui bitmap font");
     return false;
+}
+
+void pushEditorFont(EditorFontRole role) noexcept {
+    if (ImGui::GetCurrentContext() == nullptr) {
+        return;
+    }
+    ImFont* target = s_bodyFont;
+    switch (role) {
+    case EditorFontRole::Heading:
+        target = s_headingFont;
+        break;
+    case EditorFontRole::Secondary:
+        target = s_secondaryFont;
+        break;
+    case EditorFontRole::Monospace:
+        target = s_monoFont;
+        break;
+    case EditorFontRole::Body:
+    default:
+        target = s_bodyFont;
+        break;
+    }
+    if (target != nullptr) {
+        ImGui::PushFont(target);
+        ++s_pushedFontDepth;
+    }
+}
+
+void popEditorFont() noexcept {
+    if (ImGui::GetCurrentContext() == nullptr || s_pushedFontDepth <= 0) {
+        return;
+    }
+    ImGui::PopFont();
+    --s_pushedFontDepth;
 }
 
 } // namespace eng::editor

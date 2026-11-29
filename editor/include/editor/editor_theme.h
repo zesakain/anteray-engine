@@ -1,13 +1,13 @@
 /// @file editor_theme.h
-/// @brief Design token system and theme styling for the Hikari Editor.
+/// @brief Centralized ANTERAY Editor Design System tokens, typography, motion, and theming.
 ///
 /// Purpose:
-/// Defines centralized design tokens (colors, layout metrics, typography scale)
-/// and applies the official dark graphite visual identity to Dear ImGui.
+/// Defines centralized design tokens (color, geometry, spacing, typography, motion)
+/// and applies the ANTERAY visual identity (Dark, Midnight, Light) to Dear ImGui.
 ///
 /// Invariants & Rules:
 /// - Built ONLY when ANTERAY_BUILD_EDITOR=ON.
-/// - Encapsulates ImGui types within private implementation; public API uses POD color structs.
+/// - Encapsulates ImGui types within private implementation; public API uses POD structs.
 /// - Exception-free and RTTI-free.
 ///
 /// Thread Safety:
@@ -21,11 +21,20 @@
 namespace eng::editor {
 
 /// @enum ThemeType
-/// @brief Available visual theme presets for the Hikari Editor.
+/// @brief Available visual theme presets for the ANTERAY Editor.
 enum class ThemeType : uint8_t {
-    Dark = 0,     ///< Hikari Dark (graphite and charcoal, default).
-    Midnight = 1, ///< Hikari Midnight (deep obsidian with electric cyan accent).
-    Light = 2,    ///< Hikari Light (studio neutral light with dark typography).
+    Dark = 0,     ///< ANTERAY Dark (restrained graphite & slate, default).
+    Midnight = 1, ///< ANTERAY Midnight (deep obsidian with crisp cyan accent).
+    Light = 2,    ///< ANTERAY Light (clean neutral studio paper with dark typography).
+};
+
+/// @enum EditorFontRole
+/// @brief Semantic font roles in the ANTERAY Editor typography hierarchy.
+enum class EditorFontRole : uint8_t {
+    Body = 0,      ///< Standard UI labels, tree items, and property values.
+    Heading = 1,   ///< Panel headers, modal titles, and section banners.
+    Secondary = 2, ///< Compact metadata, badges, and status bar telemetry.
+    Monospace = 3, ///< Console logs, numeric readouts, and script paths.
 };
 
 /// @struct Color4f
@@ -64,35 +73,43 @@ struct Color4f {
 };
 
 /// @struct ThemeMetrics
-/// @brief Centralized sizing, padding, and layout metrics for the Hikari Editor.
+/// @brief Centralized geometry, border, and 8pt-grid spacing tokens for the ANTERAY Editor.
 struct ThemeMetrics {
-    // Header & bar dimensions
-    static constexpr float kToolbarHeight = 42.0F;
-    static constexpr float kStatusBarHeight = 28.0F;
+    // Header, bar, and tab dimensions
     static constexpr float kMenuBarHeight = 28.0F;
+    static constexpr float kToolbarHeight = 40.0F;
+    static constexpr float kStatusBarHeight = 24.0F;
+    static constexpr float kTabBarHeight = 26.0F;
 
-    // Corner rounding scale
+    // Corner rounding scale (sharp precision geometry: 0-3 px)
     static constexpr float kWindowRounding = 0.0F;
-    static constexpr float kChildRounding = 4.0F;
-    static constexpr float kFrameRounding = 4.0F;
-    static constexpr float kPopupRounding = 6.0F;
-    static constexpr float kTabRounding = 4.0F;
-    static constexpr float kScrollbarRounding = 4.0F;
-    static constexpr float kGrabRounding = 3.0F;
+    static constexpr float kChildRounding = 2.0F;
+    static constexpr float kFrameRounding = 2.0F;
+    static constexpr float kPopupRounding = 3.0F;
+    static constexpr float kTabRounding = 2.0F;
+    static constexpr float kScrollbarRounding = 2.0F;
+    static constexpr float kGrabRounding = 2.0F;
 
-    // Border thickness
+    // Border thickness (thin, deliberate 1px rules)
     static constexpr float kWindowBorderSize = 1.0F;
     static constexpr float kChildBorderSize = 1.0F;
     static constexpr float kPopupBorderSize = 1.0F;
     static constexpr float kFrameBorderSize = 1.0F;
     static constexpr float kTabBorderSize = 1.0F;
 
-    // Control sizing
-    static constexpr float kButtonHeightStandard = 26.0F;
-    static constexpr float kButtonHeightCompact = 22.0F;
-    static constexpr float kPropertyLabelWidth = 115.0F;
+    // Control, splitter, scrollbar, and icon dimensions
+    static constexpr float kButtonHeightStandard = 24.0F;
+    static constexpr float kButtonHeightCompact = 20.0F;
+    static constexpr float kInputHeightStandard = 22.0F;
+    static constexpr float kPropertyLabelWidth = 118.0F;
+    static constexpr float kSplitterSize = 2.0F;
+    static constexpr float kScrollbarSize = 10.0F;
+    static constexpr float kGrabMinSize = 8.0F;
+    static constexpr float kIconSizeSmall = 12.0F;
+    static constexpr float kIconSizeStandard = 14.0F;
+    static constexpr float kIconSizeLarge = 18.0F;
 
-    // Spacing scale (8pt grid system)
+    // Global padding & spacing scale (8pt grid system)
     static constexpr float kSpacingXXS = 2.0F;
     static constexpr float kSpacingXS = 4.0F;
     static constexpr float kSpacingS = 6.0F;
@@ -100,6 +117,67 @@ struct ThemeMetrics {
     static constexpr float kSpacingL = 12.0F;
     static constexpr float kSpacingXL = 16.0F;
     static constexpr float kSpacingXXL = 24.0F;
+
+    // Concrete ImGuiStyle layout mappings derived from the spacing scale
+    static constexpr float kWindowPaddingX = kSpacingM;
+    static constexpr float kWindowPaddingY = kSpacingM;
+    static constexpr float kFramePaddingX = kSpacingS;
+    static constexpr float kFramePaddingY = kSpacingXS;
+    static constexpr float kItemSpacingX = kSpacingS;
+    static constexpr float kItemSpacingY = kSpacingXS;
+    static constexpr float kItemInnerSpacingX = kSpacingXS;
+    static constexpr float kItemInnerSpacingY = kSpacingXS;
+    static constexpr float kCellPaddingX = kSpacingS;
+    static constexpr float kCellPaddingY = kSpacingXS;
+    static constexpr float kIndentSpacing = 14.0F;
+    static constexpr float kSectionSpacing = kSpacingM;
+    static constexpr float kContentMargin = kSpacingM;
+    static constexpr float kLabelSpacing = kSpacingS;
+};
+
+/// @struct ThemeTypography
+/// @brief Centralized font size hierarchy and scaling bounds.
+struct ThemeTypography {
+    static constexpr float kHeadingSize = 15.5F;
+    static constexpr float kBodySize = 13.5F;
+    static constexpr float kSecondarySize = 12.0F;
+    static constexpr float kMonospaceSize = 13.0F;
+    static constexpr float kNumericSize = 12.5F;
+    static constexpr float kMinFontScale = 0.75F;
+    static constexpr float kMaxFontScale = 2.00F;
+};
+
+/// @struct ThemeMotion
+/// @brief Restrained animation durations (seconds) and deterministic easing helpers.
+struct ThemeMotion {
+    static constexpr float kHoverDurationSec = 0.10F;
+    static constexpr float kSelectionDurationSec = 0.12F;
+    static constexpr float kPopupDurationSec = 0.14F;
+    static constexpr float kPanelDurationSec = 0.16F;
+    static constexpr float kFocusDurationSec = 0.10F;
+
+    /// Clamps t to [0.0, 1.0].
+    [[nodiscard]] static constexpr float clampUnit(float t) noexcept {
+        return (t < 0.0F) ? 0.0F : ((t > 1.0F) ? 1.0F : t);
+    }
+
+    /// Smooth cubic ease-out curve for restrained UI state transitions.
+    [[nodiscard]] static constexpr float easeOutCubic(float t) noexcept {
+        const float u = 1.0F - clampUnit(t);
+        return 1.0F - (u * u * u);
+    }
+
+    /// Advances a normalized [0, 1] transition parameter toward `targetActive` (0 or 1).
+    [[nodiscard]] static constexpr float stepToward(float current, bool targetActive,
+                                                    float deltaSeconds,
+                                                    float durationSeconds) noexcept {
+        if (durationSeconds <= 0.0F || deltaSeconds <= 0.0F) {
+            return targetActive ? 1.0F : 0.0F;
+        }
+        const float step = deltaSeconds / durationSeconds;
+        const float next = targetActive ? (current + step) : (current - step);
+        return clampUnit(next);
+    }
 };
 
 /// @struct ThemeColors
@@ -128,6 +206,19 @@ struct ThemeColors {
     Color4f borderMedium{0.208F, 0.231F, 0.278F, 1.0F}; // Outlines, active tabs
     Color4f borderFocus{0.055F, 0.647F, 0.914F, 0.85F}; // Input focus outline
     Color4f borderActive{0.220F, 0.741F, 0.973F, 0.90F};
+    Color4f borderDisabled{0.125F, 0.137F, 0.165F, 0.65F};
+
+    // Splitters & scrollbars
+    Color4f splitterNormal{0.149F, 0.165F, 0.200F, 1.0F};
+    Color4f splitterHovered{0.055F, 0.647F, 0.914F, 0.85F};
+    Color4f splitterActive{0.220F, 0.741F, 0.973F, 1.0F};
+    Color4f scrollbarTrack{0.043F, 0.047F, 0.059F, 0.75F};
+    Color4f scrollbarThumb{0.208F, 0.231F, 0.278F, 0.85F};
+    Color4f scrollbarThumbHovered{0.278F, 0.310F, 0.373F, 1.0F};
+    Color4f scrollbarThumbActive{0.055F, 0.647F, 0.914F, 1.0F};
+
+    // Disabled surface token
+    Color4f surfaceDisabled{0.086F, 0.094F, 0.114F, 0.60F};
 
     // Interactive & selection tokens
     Color4f buttonNormal{0.137F, 0.153F, 0.184F, 1.0F};
@@ -236,6 +327,16 @@ struct ThemeColors {
         c.borderMedium = Color4f{0.612F, 0.639F, 0.686F, 1.0F}; // #9ca3af
         c.borderFocus = Color4f{0.145F, 0.388F, 0.922F, 0.85F}; // #2563eb
         c.borderActive = Color4f{0.114F, 0.306F, 0.847F, 0.90F};
+        c.borderDisabled = Color4f{0.859F, 0.871F, 0.894F, 0.75F};
+
+        c.splitterNormal = Color4f{0.820F, 0.835F, 0.859F, 1.0F};
+        c.splitterHovered = Color4f{0.145F, 0.388F, 0.922F, 0.85F};
+        c.splitterActive = Color4f{0.114F, 0.306F, 0.847F, 1.0F};
+        c.scrollbarTrack = Color4f{0.918F, 0.922F, 0.937F, 0.80F};
+        c.scrollbarThumb = Color4f{0.722F, 0.745F, 0.788F, 0.85F};
+        c.scrollbarThumbHovered = Color4f{0.580F, 0.612F, 0.671F, 1.0F};
+        c.scrollbarThumbActive = Color4f{0.145F, 0.388F, 0.922F, 1.0F};
+        c.surfaceDisabled = Color4f{0.929F, 0.933F, 0.949F, 0.70F};
 
         c.buttonNormal = Color4f{0.898F, 0.906F, 0.922F, 1.0F};  // #e5e7eb
         c.buttonHovered = Color4f{0.820F, 0.835F, 0.859F, 1.0F}; // #d1d5db
@@ -287,7 +388,13 @@ void applyEditorTheme(const ThemeColors& colors);
 /// Falls back to ThemeType::Dark if unrecognized.
 [[nodiscard]] ThemeType themeTypeFromName(std::string_view name) noexcept;
 
-/// Loads crisp modern desktop typography if available on the host system.
+/// Loads crisp desktop typography roles (Body, Heading, Secondary, Monospace) if available.
 bool loadEditorFonts(float fontScale = 1.0F);
+
+/// Pushes the font matching `role` onto the active ImGui font stack (safe no-op if unavailable).
+void pushEditorFont(EditorFontRole role) noexcept;
+
+/// Pops the most recently pushed editor font role (must pair with `pushEditorFont`).
+void popEditorFont() noexcept;
 
 } // namespace eng::editor
