@@ -901,6 +901,7 @@ struct WorkspaceManager::Impl {
                         flecs::entity e = ecs.entity(ctx.selectedEntityId);
                         if (!e.has<physics::RigidBodyComponent>()) {
                             e.set<physics::RigidBodyComponent>({
+                                .bodyHandle = {},
                                 .motionType = physics::MotionType::Dynamic,
                                 .collisionLayer = physics::CollisionLayer::kMoving,
                             });

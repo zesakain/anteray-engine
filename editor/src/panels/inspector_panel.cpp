@@ -365,6 +365,7 @@ void InspectorPanel::draw(EditorContext& ctx) {
                     if (ImGui::MenuItem("Reset to Dynamic for All")) {
                         for (auto h : selected) {
                             ecs.entity(h.id).set<physics::RigidBodyComponent>({
+                                .bodyHandle = {},
                                 .motionType = physics::MotionType::Dynamic,
                                 .collisionLayer = physics::CollisionLayer::kMoving,
                             });
@@ -652,6 +653,7 @@ void InspectorPanel::draw(EditorContext& ctx) {
                         auto e = ecs.entity(h.id);
                         if (!e.has<physics::RigidBodyComponent>()) {
                             e.set<physics::RigidBodyComponent>({
+                                .bodyHandle = {},
                                 .motionType = physics::MotionType::Dynamic,
                                 .collisionLayer = physics::CollisionLayer::kMoving,
                             });
@@ -879,6 +881,7 @@ void InspectorPanel::draw(EditorContext& ctx) {
                     if (ImGui::BeginPopupContextItem("RigidBodyHeaderCtx")) {
                         if (ImGui::MenuItem("Reset to Dynamic")) {
                             e.set<physics::RigidBodyComponent>({
+                                .bodyHandle = {},
                                 .motionType = physics::MotionType::Dynamic,
                                 .collisionLayer = physics::CollisionLayer::kMoving,
                             });
@@ -1690,6 +1693,7 @@ void InspectorPanel::draw(EditorContext& ctx) {
                     }
                     if (ImGui::MenuItem("Rigid Body", nullptr, false, !hasRigidBody)) {
                         e.set<physics::RigidBodyComponent>({
+                            .bodyHandle = {},
                             .motionType = physics::MotionType::Dynamic,
                             .collisionLayer = physics::CollisionLayer::kMoving,
                         });

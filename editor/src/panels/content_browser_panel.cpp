@@ -624,7 +624,7 @@ void ContentBrowserPanel::drawListView(EditorContext& ctx) {
                         if (ImGui::MenuItem("Import Full Scene Hierarchy")) {
                             if (ctx.world != nullptr) {
                                 auto importRes = render::GltfSceneImporter::importScene(
-                                    item.fullPath, *ctx.world, ctx.assetManager);
+                                    item.fullPath.string(), *ctx.world, ctx.assetManager);
                                 if (importRes.success) {
                                     world::updateHierarchyTransforms(*ctx.world);
                                     if (importRes.rootEntity.isValid()) {

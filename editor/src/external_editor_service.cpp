@@ -12,9 +12,13 @@
 #include <sstream>
 
 #if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
-#include <shellapi.h>
+#endif
+// clang-format off
 #include <windows.h>
+#include <shellapi.h>
+// clang-format on
 #elif defined(__linux__) || defined(__APPLE__)
 #include <spawn.h>
 #include <sys/wait.h>
