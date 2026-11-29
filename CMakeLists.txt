@@ -31,13 +31,21 @@ add_library(anteray::compiler_flags ALIAS anteray_compiler_flags)
 
 target_compile_features(anteray_compiler_flags INTERFACE cxx_std_20)
 
+if(WIN32)
+    target_compile_definitions(anteray_compiler_flags INTERFACE
+        WIN32_LEAN_AND_MEAN
+        NOMINMAX
+        _CRT_SECURE_NO_WARNINGS
+    )
+endif()
+
 if(MSVC)
     target_compile_options(anteray_compiler_flags INTERFACE
         /W4
         /permissive-
         /volatile:iso
         /Zc:inline
-        /Zc:preprocessor
+        $<$<CXX_COMPILER_ID:MSVC>:/Zc:preprocessor>
         /utf-8
     )
     if(ANTERAY_WARNINGS_AS_ERRORS)
@@ -98,6 +106,7 @@ if(MSVC)
     target_compile_options(anteray_engine_flags INTERFACE
         /EHs-c-    # Disable C++ exceptions
         /GR-       # Disable RTTI
+        $<$<CXX_COMPILER_ID:Clang>:/clang:-fno-rtti>
     )
     target_compile_definitions(anteray_engine_flags INTERFACE
         _HAS_EXCEPTIONS=0

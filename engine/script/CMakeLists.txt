@@ -15,9 +15,15 @@ set_target_properties(lua_static PROPERTIES
 )
 target_compile_definitions(lua_static PRIVATE
     MAKE_LIB
-    LUA_USE_POSIX
 )
-target_compile_options(lua_static PRIVATE -w)
+if(UNIX)
+    target_compile_definitions(lua_static PRIVATE LUA_USE_POSIX)
+endif()
+if(MSVC)
+    target_compile_options(lua_static PRIVATE /w)
+else()
+    target_compile_options(lua_static PRIVATE -w)
+endif()
 
 if(UNIX)
     target_link_libraries(lua_static PRIVATE m)

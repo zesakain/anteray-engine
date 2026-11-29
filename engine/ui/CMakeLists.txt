@@ -25,7 +25,11 @@ endif()
 
 if(TARGET rmlui_core)
     set_target_properties(rmlui_core PROPERTIES SYSTEM TRUE)
-    target_compile_options(rmlui_core PRIVATE -w)
+    if(MSVC)
+        target_compile_options(rmlui_core PRIVATE /w)
+    else()
+        target_compile_options(rmlui_core PRIVATE -w)
+    endif()
 endif()
 
 add_library(engine_ui STATIC

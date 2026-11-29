@@ -13,7 +13,14 @@ set_target_properties(flecs_static PROPERTIES
     LINKER_LANGUAGE C
     C_STANDARD 99
 )
-target_compile_options(flecs_static PRIVATE -w)
+if(MSVC)
+    target_compile_options(flecs_static PRIVATE /w)
+else()
+    target_compile_options(flecs_static PRIVATE -w)
+endif()
+if(WIN32)
+    target_link_libraries(flecs_static PRIVATE ws2_32)
+endif()
 
 add_library(engine_world STATIC
     src/world.cpp

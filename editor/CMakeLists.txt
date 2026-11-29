@@ -31,7 +31,11 @@ if(NOT imgui_POPULATED)
         SYSTEM PUBLIC
             ${imgui_SOURCE_DIR}
     )
-    target_compile_options(imgui_static PRIVATE -w)
+    if(MSVC)
+        target_compile_options(imgui_static PRIVATE /w)
+    else()
+        target_compile_options(imgui_static PRIVATE -w)
+    endif()
     target_compile_definitions(imgui_static PUBLIC ImDrawIdx=unsigned\ int)
 endif()
 

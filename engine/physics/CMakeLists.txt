@@ -32,7 +32,11 @@ FetchContent_Declare(
 FetchContent_MakeAvailable(JoltPhysics)
 
 if(TARGET Jolt)
-    target_compile_options(Jolt PRIVATE -w)
+    if(MSVC)
+        target_compile_options(Jolt PRIVATE /w)
+    else()
+        target_compile_options(Jolt PRIVATE -w)
+    endif()
     if(ANTERAY_SANITIZER)
         if(NOT MSVC)
             target_compile_options(Jolt PRIVATE
