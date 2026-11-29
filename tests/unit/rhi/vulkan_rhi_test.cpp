@@ -11,6 +11,7 @@
 /// purely through the public RHI interfaces.
 
 #include "core/assert.h"
+#include "platform/host_os.h"
 #include "platform/platform.h"
 #include "platform/window.h"
 #include "rhi/buffer.h"
@@ -266,13 +267,11 @@ static int testVulkanCommandRecordingAndSubmission() {
 }
 
 static int testVulkanRealSwapchainPresentation() {
-#if !defined(_WIN32) && !defined(__APPLE__)
     // Only execute if a desktop display server is available
-    if (std::getenv("DISPLAY") == nullptr && std::getenv("WAYLAND_DISPLAY") == nullptr) {
+    if (eng::platform::host::shouldForceHeadlessEnvironment()) {
         std::cout << "No display server detected; skipping real GPU presentation test\n";
         return 0;
     }
-#endif
 
     eng::platform::PlatformConfig platConfig{.headless = false};
     auto platRes = eng::platform::createPlatform(platConfig);
