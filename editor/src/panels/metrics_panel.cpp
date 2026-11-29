@@ -291,7 +291,7 @@ void MetricsPanel::draw(EditorContext& ctx) {
 
                 ImGui::TextDisabled("Continuous Simulation");
                 ImGui::NextColumn();
-                ImGui::TextColored(ImVec4(0.06F, 0.73F, 0.51F, 1.0F), "Active");
+                ImGui::TextColored(toImVec4(theme.statusSuccess), "Active");
                 ImGui::NextColumn();
 
                 ImGui::TextDisabled("Worker Threads");
@@ -327,7 +327,7 @@ void MetricsPanel::draw(EditorContext& ctx) {
                 if (ctx.rhiDevice != nullptr &&
                     ctx.rhiDevice->getCaps().features.timestampQueries) {
                     ImGui::TextColored(
-                        ImVec4(0.06F, 0.73F, 0.51F, 1.0F), "Enabled (Period: %.1f ns, %u bits)",
+                        toImVec4(theme.statusSuccess), "Enabled (Period: %.1f ns, %u bits)",
                         static_cast<double>(ctx.rhiDevice->getCaps().limits.timestampPeriod),
                         ctx.rhiDevice->getCaps().limits.timestampValidBits);
                 } else {

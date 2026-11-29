@@ -225,7 +225,7 @@ void SettingsPanel::drawCategorySidebar() {
         bool selected = (activeCategory_ == cat);
         if (selected) {
             ImGui::PushStyleColor(ImGuiCol_Button, toImVec4(theme.accentPrimary));
-            ImGui::PushStyleColor(ImGuiCol_Text, toImVec4(theme.backgroundApp));
+            ImGui::PushStyleColor(ImGuiCol_Text, toImVec4(theme.textInverse));
         } else {
             ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
             ImGui::PushStyleColor(ImGuiCol_Text, toImVec4(theme.textPrimary));

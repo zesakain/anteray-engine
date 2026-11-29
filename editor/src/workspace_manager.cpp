@@ -452,14 +452,15 @@ struct WorkspaceManager::Impl {
             showLoadingModal = false;
         }
 
+        const auto& theme = getActiveThemeColors();
         ImVec2 center = ImGui::GetMainViewport()->GetCenter();
         ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, ImVec2(0.5F, 0.5F));
         ImGui::SetNextWindowSize(ImVec2(600.0F, 0.0F));
 
-        ImGui::PushStyleColor(ImGuiCol_PopupBg, ImVec4(0.045F, 0.052F, 0.065F, 0.98F));
-        ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.00F, 0.83F, 1.00F, 0.50F));
+        ImGui::PushStyleColor(ImGuiCol_PopupBg, toImVec4(theme.surfacePopup));
+        ImGui::PushStyleColor(ImGuiCol_Border, toImVec4(theme.accentPrimary.withAlpha(0.50F)));
         ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 1.5F);
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 8.0F);
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, ThemeMetrics::kPopupRounding);
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(24.0F, 20.0F));
 
         if (ImGui::BeginPopupModal("Loading Scene##AnterayLoadingScreenModal", nullptr,
@@ -485,22 +486,22 @@ struct WorkspaceManager::Impl {
                     ImVec2(logoWidth, logoHeight), ImVec2(0.0F, 0.0F), ImVec2(1.0F, 1.0F),
                     ImVec4(1.0F, 1.0F, 1.0F, 1.0F));
 
-                // Subtle ambient cyan pulsing aura around the logo frame
+                // Subtle ambient pulsing aura around the logo frame
                 const float elapsed = static_cast<float>(telemetry.totalDuration.toSeconds());
                 const float pulseAlpha = 0.28F + 0.22F * std::sin(elapsed * 3.0F);
-                const ImU32 glowCol =
-                    ImGui::ColorConvertFloat4ToU32(ImVec4(0.00F, 0.83F, 1.00F, pulseAlpha));
+                const ImU32 glowCol = ImGui::ColorConvertFloat4ToU32(
+                    toImVec4(theme.accentPrimary.withAlpha(pulseAlpha)));
                 ImGui::GetWindowDrawList()->AddRect(
                     ImVec2(logoTopLeft.x - 3.0F, logoTopLeft.y - 3.0F),
-                    ImVec2(logoBottomRight.x + 3.0F, logoBottomRight.y + 3.0F), glowCol, 6.0F, 0,
-                    1.5F);
+                    ImVec2(logoBottomRight.x + 3.0F, logoBottomRight.y + 3.0F), glowCol,
+                    ThemeMetrics::kPopupRounding, 0, 1.5F);
             } else {
                 // Headless/null RHI fallback header
                 ImGui::Spacing();
                 const char* brandText = "A N T E R A Y   E N G I N E";
                 float textWidth = ImGui::CalcTextSize(brandText).x;
                 ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (availWidth - textWidth) * 0.5F);
-                ImGui::TextColored(ImVec4(0.00F, 0.83F, 1.00F, 1.0F), "%s", brandText);
+                ImGui::TextColored(toImVec4(theme.accentPrimary), "%s", brandText);
                 ImGui::Spacing();
             }
 
@@ -510,7 +511,7 @@ struct WorkspaceManager::Impl {
             const char* headerTitle = "ANTERAY ENGINE";
             float hWidth = ImGui::CalcTextSize(headerTitle).x;
             ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (availWidth - hWidth) * 0.5F);
-            ImGui::TextColored(ImVec4(0.00F, 0.83F, 1.00F, 1.0F), "%s", headerTitle);
+            ImGui::TextColored(toImVec4(theme.accentPrimary), "%s", headerTitle);
 
             std::string subTitle = "Loading Scene: " + asyncLoadingSceneName;
             float subWidth = ImGui::CalcTextSize(subTitle.c_str()).x;
@@ -523,7 +524,7 @@ struct WorkspaceManager::Impl {
 
             // 3. Phase Name & Operation Detail
             const char* phaseTitle = framework::toPhaseDisplayName(progress.state).data();
-            ImGui::TextColored(ImVec4(0.30F, 0.85F, 1.00F, 1.0F), "%s", phaseTitle);
+            ImGui::TextColored(toImVec4(theme.accentPrimary), "%s", phaseTitle);
 
             if (!progress.currentOperation.empty()) {
                 ImGui::TextDisabled("%s", progress.currentOperation.c_str());
@@ -538,8 +539,8 @@ struct WorkspaceManager::Impl {
             float pct = progress.overallProgress * 100.0F;
             std::snprintf(overlayBuf, sizeof(overlayBuf), "%.1f%%", pct);
 
-            ImGui::PushStyleColor(ImGuiCol_PlotHistogram, ImVec4(0.00F, 0.65F, 0.95F, 1.0F));
-            ImGui::PushStyleColor(ImGuiCol_FrameBg, ImVec4(0.10F, 0.12F, 0.16F, 1.0F));
+            ImGui::PushStyleColor(ImGuiCol_PlotHistogram, toImVec4(theme.accentPrimary));
+            ImGui::PushStyleColor(ImGuiCol_FrameBg, toImVec4(theme.surfaceCard));
             ImGui::ProgressBar(progress.overallProgress, ImVec2(-1.0F, 26.0F), overlayBuf);
             ImGui::PopStyleColor(2);
 
@@ -547,8 +548,8 @@ struct WorkspaceManager::Impl {
             ImGui::Spacing();
 
             // 5. Four Statistics Dashboard Cards (2 columns x 2 rows)
-            ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.07F, 0.08F, 0.11F, 0.80F));
-            ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 4.0F);
+            ImGui::PushStyleColor(ImGuiCol_ChildBg, toImVec4(theme.surfaceCard));
+            ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, ThemeMetrics::kChildRounding);
 
             const float colWidth = (availWidth - 12.0F) * 0.5F;
             const float cardHeight = 46.0F;
@@ -557,10 +558,10 @@ struct WorkspaceManager::Impl {
             ImGui::BeginChild("##LoadingStatEntities", ImVec2(colWidth, cardHeight), true);
             ImGui::TextDisabled("Entities");
             if (progress.entitiesLoaded > 0) {
-                ImGui::TextColored(ImVec4(0.9F, 0.9F, 0.9F, 1.0F), "%u Committed",
+                ImGui::TextColored(toImVec4(theme.textPrimary), "%u Committed",
                                    progress.entitiesLoaded);
             } else {
-                ImGui::TextColored(ImVec4(0.9F, 0.9F, 0.9F, 1.0F), "%u Discovered",
+                ImGui::TextColored(toImVec4(theme.textPrimary), "%u Discovered",
                                    progress.entitiesDiscovered);
             }
             ImGui::EndChild();
@@ -570,7 +571,7 @@ struct WorkspaceManager::Impl {
             // Card 2: Meshes & Materials
             ImGui::BeginChild("##LoadingStatMeshes", ImVec2(colWidth, cardHeight), true);
             ImGui::TextDisabled("Meshes / Materials");
-            ImGui::TextColored(ImVec4(0.9F, 0.9F, 0.9F, 1.0F), "%u Meshes | %u Materials",
+            ImGui::TextColored(toImVec4(theme.textPrimary), "%u Meshes | %u Materials",
                                progress.meshesTotal, progress.materialsTotal);
             ImGui::EndChild();
 
@@ -580,11 +581,11 @@ struct WorkspaceManager::Impl {
             ImGui::BeginChild("##LoadingStatTextures", ImVec2(colWidth, cardHeight), true);
             ImGui::TextDisabled("Textures");
             if (progress.texturesFailed > 0) {
-                ImGui::TextColored(ImVec4(1.0F, 0.45F, 0.45F, 1.0F), "%u / %u (Failed: %u)",
+                ImGui::TextColored(toImVec4(theme.statusError), "%u / %u (Failed: %u)",
                                    progress.texturesUploaded, progress.texturesTotal,
                                    progress.texturesFailed);
             } else {
-                ImGui::TextColored(ImVec4(0.9F, 0.9F, 0.9F, 1.0F), "%u Decoded | %u Uploaded",
+                ImGui::TextColored(toImVec4(theme.textPrimary), "%u Decoded | %u Uploaded",
                                    progress.texturesDecoded, progress.texturesUploaded);
             }
             ImGui::EndChild();
@@ -597,9 +598,8 @@ struct WorkspaceManager::Impl {
             float stagedMb = static_cast<float>(progress.peakRamBytes) / (1024.0F * 1024.0F);
             float vramMb = static_cast<float>(progress.peakVramBytes) / (1024.0F * 1024.0F);
             float elapsedSec = static_cast<float>(telemetry.totalDuration.toSeconds());
-            ImGui::TextColored(ImVec4(0.9F, 0.9F, 0.9F, 1.0F),
-                               "RAM: %.1f MB | VRAM: %.1f MB (%.1fs)", stagedMb, vramMb,
-                               elapsedSec);
+            ImGui::TextColored(toImVec4(theme.textPrimary), "RAM: %.1f MB | VRAM: %.1f MB (%.1fs)",
+                               stagedMb, vramMb, elapsedSec);
             ImGui::EndChild();
 
             ImGui::PopStyleVar();
@@ -612,12 +612,13 @@ struct WorkspaceManager::Impl {
             // 6. Action Button (Cancel Loading or Complete)
             if (progress.state == framework::AsyncLoadState::SceneReady ||
                 progress.state == framework::AsyncLoadState::Completed) {
-                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.0F, 0.55F, 0.35F, 1.0F));
+                ImGui::PushStyleColor(ImGuiCol_Button, toImVec4(theme.statusSuccess));
+                ImGui::PushStyleColor(ImGuiCol_Text, toImVec4(theme.textInverse));
                 if (ImGui::Button("Scene Ready", ImVec2(-1.0F, 30.0F))) {
                     shouldCloseLoadingModal = true;
                     completionFramesRemaining = 0;
                 }
-                ImGui::PopStyleColor();
+                ImGui::PopStyleColor(2);
             } else if (progress.state != framework::AsyncLoadState::Cancelled &&
                        progress.state != framework::AsyncLoadState::Failed) {
                 const float btnWidth = 150.0F;

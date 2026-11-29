@@ -8,6 +8,7 @@
 #include "editor/editor_theme.h"
 #include "imgui_utils.h"
 
+#include <algorithm>
 #include <cstring>
 #include <imgui.h>
 
@@ -34,22 +35,23 @@ void ConsolePanel::draw([[maybe_unused]] EditorContext& ctx) {
         }
         ImGui::SameLine();
 
+        const auto& theme = getActiveThemeColors();
+
         // Level filter buttons
-        auto drawFilterBtn = [this](int levelIdx, const char* name, ImVec4 color) {
+        auto drawFilterBtn = [this, &theme](int levelIdx, const char* name, ImVec4 color) {
             bool isSelected = (selectedLogLevel_ == levelIdx);
             if (isSelected) {
                 ImGui::PushStyleColor(ImGuiCol_Button, color);
+                ImGui::PushStyleColor(ImGuiCol_Text, toImVec4(theme.textInverse));
             }
             if (ImGui::Button(name)) {
                 selectedLogLevel_ = levelIdx;
             }
             if (isSelected) {
-                ImGui::PopStyleColor();
+                ImGui::PopStyleColor(2);
             }
             ImGui::SameLine();
         };
-
-        const auto& theme = getActiveThemeColors();
 
         drawFilterBtn(0, "All", toImVec4(theme.accentPrimary));
         drawFilterBtn(1, "Info", toImVec4(theme.statusInfo));
@@ -114,13 +116,13 @@ void ConsolePanel::draw([[maybe_unused]] EditorContext& ctx) {
 
                 // Column 1: Level badge
                 ImGui::TableSetColumnIndex(0);
-                ImVec4 badgeColor = ImVec4(0.5F, 0.5F, 0.5F, 1.0F);
+                ImVec4 badgeColor = toImVec4(theme.textSecondary);
                 if (record->level == LogLevel::Info) {
-                    badgeColor = ImVec4(0.38F, 0.74F, 0.98F, 1.0F);
+                    badgeColor = toImVec4(theme.statusInfo);
                 } else if (record->level == LogLevel::Warning) {
-                    badgeColor = ImVec4(0.96F, 0.62F, 0.04F, 1.0F);
+                    badgeColor = toImVec4(theme.statusWarning);
                 } else if (record->level >= LogLevel::Error) {
-                    badgeColor = ImVec4(0.94F, 0.27F, 0.27F, 1.0F);
+                    badgeColor = toImVec4(theme.statusError);
                 }
 
                 bool isSelected = (s_selectedLogIndex == i);
@@ -154,7 +156,15 @@ void ConsolePanel::draw([[maybe_unused]] EditorContext& ctx) {
             if (record != nullptr) {
                 ImGui::Separator();
                 ImGui::BeginChild("LogDetailRegion", ImVec2(0.0F, 0.0F), true);
-                ImGui::TextColored(ImVec4(0.38F, 0.74F, 0.98F, 1.0F), "Selected Log Details:");
+                ImGui::TextColored(toImVec4(theme.accentPrimary), "Selected Log Details:");
+                ImGui::SameLine();
+                if (ImGui::SmallButton("Copy")) {
+                    char copyBuf[512];
+                    const size_t copyLen = std::min(record->messageLength, sizeof(copyBuf) - 1);
+                    std::memcpy(copyBuf, record->message.data(), copyLen);
+                    copyBuf[copyLen] = '\0';
+                    ImGui::SetClipboardText(copyBuf);
+                }
                 ImGui::Text("Level: %s | Thread ID: Main", toString(record->level).data());
                 ImGui::TextWrapped("%.*s", static_cast<int>(record->messageLength),
                                    record->message.data());
