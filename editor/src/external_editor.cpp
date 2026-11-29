@@ -1,6 +1,7 @@
 #include "editor/external_editor.h"
 
 #include "editor/external_editor_service.h"
+#include "platform/host_os.h"
 
 namespace eng::editor {
 
@@ -17,13 +18,7 @@ void ExternalEditorLauncher::clearCommandHook() noexcept {
 }
 
 std::string_view ExternalEditorLauncher::getDefaultCommand() noexcept {
-#if defined(_WIN32)
-    return "ShellExecute";
-#elif defined(__APPLE__)
-    return "open";
-#else
-    return "xdg-open";
-#endif
+    return platform::host::getSystemDefaultOpenCommand();
 }
 
 bool ExternalEditorLauncher::isSupportedScriptFile(const std::filesystem::path& path) noexcept {

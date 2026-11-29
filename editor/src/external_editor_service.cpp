@@ -4,27 +4,12 @@
 #include "editor/external_editor_service.h"
 
 #include "core/log.h"
+#include "platform/host_os.h"
 
 #include <algorithm>
 #include <cctype>
-#include <cstdlib>
 #include <fstream>
 #include <sstream>
-
-#if defined(_WIN32)
-#ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN
-#endif
-// clang-format off
-#include <windows.h>
-#include <shellapi.h>
-// clang-format on
-#elif defined(__linux__) || defined(__APPLE__)
-#include <spawn.h>
-#include <sys/wait.h>
-#include <unistd.h>
-extern char** environ;
-#endif
 
 namespace eng::editor {
 
@@ -33,47 +18,9 @@ namespace {
 ExternalEditorService::CommandHook sCommandHook = nullptr;
 
 bool findInPath(const std::string& binaryName, std::string& outPath) {
-    const char* pathEnv = std::getenv("PATH");
-    if (pathEnv == nullptr || *pathEnv == '\0') {
-        return false;
-    }
-
-#if defined(_WIN32)
-    char delimiter = ';';
-#else
-    char delimiter = ':';
-#endif
-
-    std::stringstream ss(pathEnv);
-    std::string dir;
-    std::error_code ec;
-
-    while (std::getline(ss, dir, delimiter)) {
-        if (dir.empty()) {
-            continue;
-        }
-        std::filesystem::path candidate = std::filesystem::path(dir) / binaryName;
-        if (std::filesystem::exists(candidate, ec) &&
-            std::filesystem::is_regular_file(candidate, ec)) {
-            outPath = candidate.string();
-            return true;
-        }
-#if defined(_WIN32)
-        std::filesystem::path exeCandidate = candidate;
-        exeCandidate += ".exe";
-        if (std::filesystem::exists(exeCandidate, ec) &&
-            std::filesystem::is_regular_file(exeCandidate, ec)) {
-            outPath = exeCandidate.string();
-            return true;
-        }
-        std::filesystem::path cmdCandidate = candidate;
-        cmdCandidate += ".cmd";
-        if (std::filesystem::exists(cmdCandidate, ec) &&
-            std::filesystem::is_regular_file(cmdCandidate, ec)) {
-            outPath = cmdCandidate.string();
-            return true;
-        }
-#endif
+    if (auto resolved = platform::host::findExecutableInPath(binaryName)) {
+        outPath = resolved->string();
+        return true;
     }
     return false;
 }
@@ -149,22 +96,18 @@ std::vector<DetectedEditor> ExternalEditorService::detectAvailableEditors() {
     DetectedEditor sysDef{};
     sysDef.type = ExternalEditorType::SystemDefault;
     sysDef.name = "System Default";
-#if defined(_WIN32)
-    sysDef.executablePath = "ShellExecute";
-    sysDef.isAvailable = true;
-#elif defined(__APPLE__)
-    sysDef.executablePath = "/usr/bin/open";
-    sysDef.isAvailable = true;
-#else
-    std::string xdgPath;
-    if (findInPath("xdg-open", xdgPath)) {
-        sysDef.executablePath = xdgPath;
+    const std::string defaultCmd(platform::host::getSystemDefaultOpenCommand());
+    std::string defaultPath;
+    if (defaultCmd == "ShellExecute") {
+        sysDef.executablePath = defaultCmd;
+        sysDef.isAvailable = true;
+    } else if (findInPath(defaultCmd, defaultPath)) {
+        sysDef.executablePath = defaultPath;
         sysDef.isAvailable = true;
     } else {
-        sysDef.executablePath = "xdg-open";
+        sysDef.executablePath = defaultCmd;
         sysDef.isAvailable = false;
     }
-#endif
     editors.push_back(std::move(sysDef));
 
     // 2. Visual Studio Code
@@ -195,21 +138,21 @@ std::vector<DetectedEditor> ExternalEditorService::detectAvailableEditors() {
     }
     editors.push_back(std::move(nvim));
 
-    // 4. Visual Studio (Windows only)
-#if defined(_WIN32)
-    DetectedEditor vs{};
-    vs.type = ExternalEditorType::VisualStudio;
-    vs.name = "Visual Studio";
-    std::string vsPath;
-    if (findInPath("devenv", vsPath)) {
-        vs.executablePath = vsPath;
-        vs.isAvailable = true;
-    } else {
-        vs.executablePath = "devenv.exe";
-        vs.isAvailable = false;
+    // 4. Visual Studio (available when devenv is on PATH)
+    if (!platform::host::getExecutableExtension().empty()) {
+        DetectedEditor vs{};
+        vs.type = ExternalEditorType::VisualStudio;
+        vs.name = "Visual Studio";
+        std::string vsPath;
+        if (findInPath("devenv", vsPath)) {
+            vs.executablePath = vsPath;
+            vs.isAvailable = true;
+        } else {
+            vs.executablePath = "devenv.exe";
+            vs.isAvailable = false;
+        }
+        editors.push_back(std::move(vs));
     }
-    editors.push_back(std::move(vs));
-#endif
 
     return editors;
 }
@@ -217,13 +160,7 @@ std::vector<DetectedEditor> ExternalEditorService::detectAvailableEditors() {
 std::string ExternalEditorService::resolveExecutable(const ScriptingPreferences& prefs) {
     switch (prefs.editorType) {
     case ExternalEditorType::SystemDefault:
-#if defined(_WIN32)
-        return "ShellExecute";
-#elif defined(__APPLE__)
-        return "open";
-#else
-        return "xdg-open";
-#endif
+        return std::string(platform::host::getSystemDefaultOpenCommand());
 
     case ExternalEditorType::VisualStudioCode: {
         std::string path;
@@ -319,59 +256,15 @@ Result<void> ExternalEditorService::openFile(const std::filesystem::path& filePa
                      .message = "Mock command hook rejected launch"};
     }
 
-#if defined(_WIN32)
     if (prefs.editorType == ExternalEditorType::SystemDefault) {
-        std::filesystem::path absPath = std::filesystem::absolute(filePath, ec);
-        std::wstring widePath = (ec ? filePath : absPath).wstring();
-        HINSTANCE res =
-            ShellExecuteW(nullptr, L"open", widePath.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
-        if (reinterpret_cast<INT_PTR>(res) <= 32) {
-            return Error{.code = ErrorCode::PlatformInitFailed,
-                         .message = "Failed to launch external editor via ShellExecuteW"};
-        }
-        return Result<void>::success();
+        return platform::host::openWithSystemDefault(filePath);
     }
 
-    // Windows CreateProcessW with command line
-    std::wstring wideCmd = std::filesystem::path(executable).wstring();
-    std::wstring cmdLine = L"\"" + wideCmd + L"\"";
-    for (const auto& a : args) {
-        cmdLine += L" \"" + std::filesystem::path(a).wstring() + L"\"";
-    }
-
-    STARTUPINFOW si{};
-    si.cb = sizeof(si);
-    PROCESS_INFORMATION pi{};
-
-    BOOL ok = CreateProcessW(nullptr, cmdLine.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr,
-                             &si, &pi);
-    if (!ok) {
-        return Error{.code = ErrorCode::PlatformInitFailed,
-                     .message = "CreateProcessW failed to launch external editor"};
-    }
-    CloseHandle(pi.hProcess);
-    CloseHandle(pi.hThread);
-    return Result<void>::success();
-
-#elif defined(__linux__) || defined(__APPLE__)
-    std::vector<char*> argvList;
-    argvList.push_back(const_cast<char*>(executable.c_str()));
-    for (auto& a : args) {
-        argvList.push_back(const_cast<char*>(a.c_str()));
-    }
-    argvList.push_back(nullptr);
-
-    pid_t pid = 0;
-    int ret = posix_spawnp(&pid, executable.c_str(), nullptr, nullptr, argvList.data(), environ);
-    if (ret != 0) {
-        return Error{.code = ErrorCode::PlatformInitFailed,
-                     .message = "posix_spawnp failed to launch external editor: " + executable};
+    auto launchRes = platform::host::launchProcess(executable, args, {}, false);
+    if (!launchRes.hasValue()) {
+        return launchRes.error();
     }
     return Result<void>::success();
-#else
-    return Error{.code = ErrorCode::NotSupported,
-                 .message = "External editor launch not supported on this platform"};
-#endif
 }
 
 Result<void> ExternalEditorService::testLaunch(const ScriptingPreferences& prefs) {
