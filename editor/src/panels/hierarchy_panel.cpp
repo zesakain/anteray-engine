@@ -438,18 +438,19 @@ void HierarchyPanel::drawEntityNode(EditorContext& ctx, world::EntityHandle hand
         }
 
         // Badges aligned to right edge
+        const auto& theme = getActiveThemeColors();
         float rightEdge = ImGui::GetWindowContentRegionMax().x;
         if (e.has<physics::PhysicsTransformComponent>() || e.has<world::TransformComponent>()) {
             ImGui::SameLine(rightEdge - 70.0F);
-            ImGui::TextColored(ImVec4(0.23F, 0.51F, 0.96F, 0.8F), "[Tr]");
+            ImGui::TextColored(toImVec4(theme.colorAxisZ.withAlpha(0.85F)), "[Tr]");
         }
         if (e.has<physics::RigidBodyComponent>()) {
             ImGui::SameLine(rightEdge - 45.0F);
-            ImGui::TextColored(ImVec4(0.96F, 0.62F, 0.04F, 0.8F), "[RB]");
+            ImGui::TextColored(toImVec4(theme.statusWarning.withAlpha(0.85F)), "[RB]");
         }
         if (e.has<script::ScriptComponent>()) {
             ImGui::SameLine(rightEdge - 20.0F);
-            ImGui::TextColored(ImVec4(0.85F, 0.35F, 0.85F, 0.8F), "[L]");
+            ImGui::TextColored(toImVec4(theme.badgeScript.withAlpha(0.85F)), "[L]");
         }
 
         // Context menu
@@ -554,9 +555,8 @@ void HierarchyPanel::draw(EditorContext& ctx) {
     if (ImGui::Begin(getDisplayName().data(), &isOpen_)) {
         if (ctx.world != nullptr) {
             if (ctx.isRuntimeActive) {
-                ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.20F, 0.85F, 0.40F, 1.0F));
-                ImGui::Text("[LIVE RUNTIME WORLD]");
-                ImGui::PopStyleColor();
+                const auto& theme = getActiveThemeColors();
+                drawStatusPill("LIVE RUNTIME WORLD", theme.statusSuccess);
                 ImGui::SameLine();
                 ImGui::TextDisabled("- simulation entities (ephemeral)");
                 ImGui::Separator();
@@ -589,7 +589,7 @@ void HierarchyPanel::draw(EditorContext& ctx) {
                 if (active) {
                     ImGui::PushStyleColor(ImGuiCol_Button, toImVec4(theme.accentPrimary));
                     ImGui::PushStyleColor(ImGuiCol_ButtonHovered, toImVec4(theme.accentHovered));
-                    ImGui::PushStyleColor(ImGuiCol_Text, toImVec4(theme.textPrimary));
+                    ImGui::PushStyleColor(ImGuiCol_Text, toImVec4(theme.textInverse));
                 } else {
                     ImGui::PushStyleColor(ImGuiCol_Button, toImVec4(theme.buttonNormal));
                     ImGui::PushStyleColor(ImGuiCol_ButtonHovered, toImVec4(theme.buttonHovered));

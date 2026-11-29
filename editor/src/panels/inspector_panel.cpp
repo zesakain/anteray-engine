@@ -604,12 +604,13 @@ void InspectorPanel::draw(EditorContext& ctx) {
                         ctx.markDirty();
                     }
                     ImGui::SameLine();
+                    const auto& theme = getActiveThemeColors();
                     if (!sameEnabled) {
-                        ImGui::TextColored(ImVec4(0.85F, 0.75F, 0.25F, 1.0F), "[Mixed]");
+                        ImGui::TextColored(toImVec4(theme.statusWarning), "[Mixed]");
                     } else if (!enabled) {
-                        ImGui::TextColored(ImVec4(0.85F, 0.40F, 0.20F, 1.0F), "[Disabled]");
+                        ImGui::TextColored(toImVec4(theme.statusError), "[Disabled]");
                     } else {
-                        ImGui::TextColored(ImVec4(0.30F, 0.85F, 0.35F, 1.0F), "[Active]");
+                        ImGui::TextColored(toImVec4(theme.statusSuccess), "[Active]");
                     }
                     ImGui::Columns(1);
 
@@ -699,12 +700,15 @@ void InspectorPanel::draw(EditorContext& ctx) {
             }
 
             ImGui::Spacing();
-            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.55F, 0.15F, 0.15F, 1.0F));
-            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.75F, 0.20F, 0.20F, 1.0F));
+            const auto& theme = getActiveThemeColors();
+            ImGui::PushStyleColor(ImGuiCol_Button, toImVec4(theme.transportStop));
+            ImGui::PushStyleColor(ImGuiCol_ButtonHovered,
+                                  toImVec4(theme.transportStop.withAlpha(0.85F)));
+            ImGui::PushStyleColor(ImGuiCol_Text, toImVec4(theme.textInverse));
             char deleteBtnBuf[64];
             std::snprintf(deleteBtnBuf, sizeof(deleteBtnBuf), "Delete Selected Entities (%zu)",
                           selected.size());
-            if (ImGui::Button(deleteBtnBuf, ImVec2(-1.0F, 26.0F))) {
+            if (ImGui::Button(deleteBtnBuf, ImVec2(-1.0F, ThemeMetrics::kButtonHeightStandard))) {
                 for (auto h : selected) {
                     ctx.world->destroyEntity(h);
                 }
@@ -712,7 +716,7 @@ void InspectorPanel::draw(EditorContext& ctx) {
                 ctx.selectedEntityId = 0;
                 ctx.markDirty();
             }
-            ImGui::PopStyleColor(2);
+            ImGui::PopStyleColor(3);
         } else if (ctx.world != nullptr && (selected.size() == 1 || ctx.selectedEntityId != 0)) {
             uint64_t targetId = (selected.size() == 1) ? selected[0].id : ctx.selectedEntityId;
             ctx.selectedEntityId = targetId;
@@ -722,9 +726,9 @@ void InspectorPanel::draw(EditorContext& ctx) {
                 flecs::entity e = ecs.entity(targetId);
 
                 // Entity Header
+                const auto& theme = getActiveThemeColors();
                 if (ctx.isRuntimeActive) {
-                    ImGui::TextColored(ImVec4(0.20F, 0.85F, 0.40F, 1.0F),
-                                       "[RUNTIME SIMULATION ENTITY]");
+                    drawStatusPill("RUNTIME SIMULATION ENTITY", theme.statusSuccess);
                     ImGui::SameLine();
                     ImGui::TextDisabled("(Ephemeral)");
                 }
@@ -740,7 +744,6 @@ void InspectorPanel::draw(EditorContext& ctx) {
                     std::snprintf(nameBuf, sizeof(nameBuf), "Unnamed Entity");
                 }
 
-                const auto& theme = getActiveThemeColors();
                 const char* entityIcon =
                     e.has<render::MeshComponent>()
                         ? EditorIcons::kMesh
@@ -1128,11 +1131,11 @@ void InspectorPanel::draw(EditorContext& ctx) {
                         }
                         ImGui::SameLine();
                         if (!sc->enabled) {
-                            ImGui::TextColored(ImVec4(0.85F, 0.40F, 0.20F, 1.0F), "[Disabled]");
+                            ImGui::TextColored(toImVec4(theme.statusError), "[Disabled]");
                         } else if (sc->scriptName[0] == '\0') {
-                            ImGui::TextColored(ImVec4(0.85F, 0.75F, 0.25F, 1.0F), "[Unassigned]");
+                            ImGui::TextColored(toImVec4(theme.statusWarning), "[Unassigned]");
                         } else {
-                            ImGui::TextColored(ImVec4(0.30F, 0.85F, 0.35F, 1.0F), "[Active]");
+                            ImGui::TextColored(toImVec4(theme.statusSuccess), "[Active]");
                         }
                         ImGui::Columns(1);
 
@@ -1214,14 +1217,13 @@ void InspectorPanel::draw(EditorContext& ctx) {
                         ImGui::TextDisabled("Status");
                         ImGui::NextColumn();
                         if (mc->assetPath.empty()) {
-                            ImGui::TextColored(ImVec4(0.85F, 0.75F, 0.25F, 1.0F), "[Unassigned]");
+                            ImGui::TextColored(toImVec4(theme.statusWarning), "[Unassigned]");
                         } else if (meshData != nullptr) {
                             ImGui::TextColored(
-                                ImVec4(0.30F, 0.85F, 0.35F, 1.0F), "[Loaded] %u verts, %u tris",
+                                toImVec4(theme.statusSuccess), "[Loaded] %u verts, %u tris",
                                 meshData->getVertexCount(), meshData->getTriangleCount());
                         } else {
-                            ImGui::TextColored(ImVec4(0.85F, 0.40F, 0.20F, 1.0F),
-                                               "[Pending/Unloaded]");
+                            ImGui::TextColored(toImVec4(theme.statusError), "[Pending/Unloaded]");
                             ImGui::SameLine();
                             if (ctx.assetManager != nullptr && ImGui::SmallButton("Load Now")) {
                                 auto loadRes = ctx.assetManager->loadMesh(mc->assetPath);
@@ -1747,9 +1749,12 @@ void InspectorPanel::draw(EditorContext& ctx) {
                 }
 
                 ImGui::Spacing();
-                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.55F, 0.15F, 0.15F, 1.0F));
-                ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.75F, 0.20F, 0.20F, 1.0F));
-                if (ImGui::Button("Delete Entity", ImVec2(-1.0F, 24.0F))) {
+                ImGui::PushStyleColor(ImGuiCol_Button, toImVec4(theme.transportStop));
+                ImGui::PushStyleColor(ImGuiCol_ButtonHovered,
+                                      toImVec4(theme.transportStop.withAlpha(0.85F)));
+                ImGui::PushStyleColor(ImGuiCol_Text, toImVec4(theme.textInverse));
+                if (ImGui::Button("Delete Entity",
+                                  ImVec2(-1.0F, ThemeMetrics::kButtonHeightStandard))) {
                     world::EntityHandle h(e.id());
                     ctx.world->destroyEntity(h);
                     if (ctx.selection != nullptr) {
@@ -1758,7 +1763,7 @@ void InspectorPanel::draw(EditorContext& ctx) {
                     ctx.selectedEntityId = 0;
                     ctx.markDirty();
                 }
-                ImGui::PopStyleColor(2);
+                ImGui::PopStyleColor(3);
             } else {
                 ImGui::TextDisabled("Selected entity is no longer alive.");
                 if (ctx.selection != nullptr) {
@@ -1767,10 +1772,9 @@ void InspectorPanel::draw(EditorContext& ctx) {
                 ctx.selectedEntityId = 0;
             }
         } else {
+            const auto& theme = getActiveThemeColors();
             ImGui::Spacing();
-            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.65F, 0.65F, 0.70F, 1.0F));
-            ImGui::TextDisabled("No Entity Selected");
-            ImGui::PopStyleColor();
+            ImGui::TextColored(toImVec4(theme.textMuted), "No Entity Selected");
             ImGui::Spacing();
             ImGui::TextWrapped(
                 "Select an entity from the Scene Hierarchy to inspect its components, "
@@ -1802,7 +1806,7 @@ void InspectorPanel::draw(EditorContext& ctx) {
                                            : "Disabled (LDR Direct)");
                     ImGui::Text("Render Target Mode: %s", hdrDesc);
                     if (sdrFallback) {
-                        ImGui::TextColored(ImVec4(0.9F, 0.7F, 0.2F, 1.0F),
+                        ImGui::TextColored(toImVec4(theme.statusWarning),
                                            "Note: Hardware lacks FP16/FP32 linear filtering or "
                                            "attachment; operating in SDR fallback.");
                     }

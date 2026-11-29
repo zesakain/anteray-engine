@@ -178,12 +178,19 @@ void ViewportPanel::draw(EditorContext& ctx) {
         // ---------------------------------------------------------------------
         // 1. Embedded Viewport Top Toolbar
         // ---------------------------------------------------------------------
-        const float topBarHeight = 32.0F;
+        const float topBarHeight = 30.0F;
         ImGui::PushStyleColor(ImGuiCol_ChildBg, toImVec4(theme.backgroundApp));
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(8.0F, 4.0F));
-        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(6.0F, 0.0F));
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,
+                            ImVec2(ThemeMetrics::kSpacingM, ThemeMetrics::kSpacingXS));
+        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(ThemeMetrics::kSpacingS, 0.0F));
         if (ImGui::BeginChild("##ViewportTopToolbar", ImVec2(0.0F, topBarHeight), false,
                               ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) {
+            ImDrawList* tbDraw = ImGui::GetWindowDrawList();
+            const ImVec2 tbPos = ImGui::GetWindowPos();
+            const ImVec2 tbSize = ImGui::GetWindowSize();
+            tbDraw->AddLine(ImVec2(tbPos.x, tbPos.y + tbSize.y - 1.0F),
+                            ImVec2(tbPos.x + tbSize.x, tbPos.y + tbSize.y - 1.0F),
+                            ImGui::GetColorU32(toImVec4(theme.borderSubtle)), 1.0F);
             ImGui::AlignTextToFramePadding();
             const char* viewModes[] = {"Lit", "Wireframe", "Normals"};
             ImGui::SetNextItemWidth(85.0F);
@@ -250,7 +257,7 @@ void ViewportPanel::draw(EditorContext& ctx) {
                 if (active) {
                     ImGui::PushStyleColor(ImGuiCol_Button, toImVec4(theme.accentPrimary));
                     ImGui::PushStyleColor(ImGuiCol_ButtonHovered, toImVec4(theme.accentHovered));
-                    ImGui::PushStyleColor(ImGuiCol_Text, toImVec4(theme.textPrimary));
+                    ImGui::PushStyleColor(ImGuiCol_Text, toImVec4(theme.textInverse));
                 } else {
                     ImGui::PushStyleColor(ImGuiCol_Button, toImVec4(theme.buttonNormal));
                     ImGui::PushStyleColor(ImGuiCol_ButtonHovered, toImVec4(theme.buttonHovered));
@@ -340,12 +347,12 @@ void ViewportPanel::draw(EditorContext& ctx) {
                 if (ImGui::BeginPopup("PostProcessSettingsPopup")) {
                     ImGui::TextUnformatted("Post-Processing & Tone Mapping");
                     if (hdrActive) {
-                        ImGui::TextColored(ImVec4(0.3F, 0.9F, 0.3F, 1.0F), "Genuine FP HDR Active");
+                        ImGui::TextColored(toImVec4(theme.statusSuccess), "Genuine FP HDR Active");
                     } else if (sdrFallback) {
-                        ImGui::TextColored(ImVec4(0.9F, 0.7F, 0.2F, 1.0F),
+                        ImGui::TextColored(toImVec4(theme.statusWarning),
                                            "SDR Fallback (8-bit UNORM)");
                     } else {
-                        ImGui::TextColored(ImVec4(0.6F, 0.6F, 0.6F, 1.0F), "LDR Direct Rendering");
+                        ImGui::TextColored(toImVec4(theme.textMuted), "LDR Direct Rendering");
                     }
                     ImGui::Separator();
 
@@ -711,9 +718,12 @@ void ViewportPanel::draw(EditorContext& ctx) {
 
                 if (camera_.project(p1, canvasOrigin3D, canvasSize3D, s1, d1) &&
                     camera_.project(p2, canvasOrigin3D, canvasSize3D, s2, d2)) {
-                    ImU32 col = isAxis    ? IM_COL32(239, 68, 68, 200) // Red X axis
-                                : isMajor ? IM_COL32(50, 62, 88, 180)
-                                          : IM_COL32(28, 36, 52, 110);
+                    ImU32 col =
+                        isAxis ? ImGui::GetColorU32(toImVec4(theme.colorAxisX.withAlpha(0.80F)))
+                               : (isMajor ? ImGui::GetColorU32(
+                                                toImVec4(theme.borderMedium.withAlpha(0.70F)))
+                                          : ImGui::GetColorU32(
+                                                toImVec4(theme.borderSubtle.withAlpha(0.45F))));
                     float thickness = isAxis ? 1.8F : (isMajor ? 1.2F : 1.0F);
                     drawList->AddLine(ImVec2(s1.x, s1.y), ImVec2(s2.x, s2.y), col, thickness);
                 }
@@ -728,9 +738,12 @@ void ViewportPanel::draw(EditorContext& ctx) {
 
                 if (camera_.project(p3, canvasOrigin3D, canvasSize3D, s3, d3) &&
                     camera_.project(p4, canvasOrigin3D, canvasSize3D, s4, d4)) {
-                    ImU32 col = isAxis    ? IM_COL32(59, 130, 246, 200) // Blue Z axis
-                                : isMajor ? IM_COL32(50, 62, 88, 180)
-                                          : IM_COL32(28, 36, 52, 110);
+                    ImU32 col =
+                        isAxis ? ImGui::GetColorU32(toImVec4(theme.colorAxisZ.withAlpha(0.80F)))
+                               : (isMajor ? ImGui::GetColorU32(
+                                                toImVec4(theme.borderMedium.withAlpha(0.70F)))
+                                          : ImGui::GetColorU32(
+                                                toImVec4(theme.borderSubtle.withAlpha(0.45F))));
                     float thickness = isAxis ? 1.8F : (isMajor ? 1.2F : 1.0F);
                     drawList->AddLine(ImVec2(s3.x, s3.y), ImVec2(s4.x, s4.y), col, thickness);
                 }
@@ -746,7 +759,8 @@ void ViewportPanel::draw(EditorContext& ctx) {
             if (camera_.project(y0, canvasOrigin3D, canvasSize3D, sy0, dy0) &&
                 camera_.project(y1, canvasOrigin3D, canvasSize3D, sy1, dy1)) {
                 drawList->AddLine(ImVec2(sy0.x, sy0.y), ImVec2(sy1.x, sy1.y),
-                                  IM_COL32(34, 197, 94, 220), 1.8F);
+                                  ImGui::GetColorU32(toImVec4(theme.colorAxisY.withAlpha(0.85F))),
+                                  1.8F);
             }
 
             // Center origin crosshair
@@ -1145,11 +1159,16 @@ void ViewportPanel::draw(EditorContext& ctx) {
                                        tagScreen.y - (textSize.y * 0.5F) - 2.0F);
                         ImVec2 textMax(tagScreen.x + (textSize.x * 0.5F) + 4.0F,
                                        tagScreen.y + (textSize.y * 0.5F) + 2.0F);
-                        drawList->AddRectFilled(textMin, textMax, IM_COL32(15, 23, 42, 220), 3.0F);
-                        drawList->AddRect(textMin, textMax, IM_COL32(56, 189, 248, 200), 3.0F);
+                        drawList->AddRectFilled(textMin, textMax,
+                                                ImGui::GetColorU32(toImVec4(theme.surfacePopup)),
+                                                ThemeMetrics::kPopupRounding);
+                        drawList->AddRect(
+                            textMin, textMax,
+                            ImGui::GetColorU32(toImVec4(theme.accentPrimary.withAlpha(0.85F))),
+                            ThemeMetrics::kPopupRounding);
                         drawList->AddText(ImVec2(tagScreen.x - (textSize.x * 0.5F),
                                                  tagScreen.y - (textSize.y * 0.5F)),
-                                          IM_COL32(255, 255, 255, 255), name);
+                                          ImGui::GetColorU32(toImVec4(theme.textPrimary)), name);
                     }
                 }
             }
@@ -1658,12 +1677,16 @@ void ViewportPanel::draw(EditorContext& ctx) {
                 }
 
                 // Render Gizmo Visual Handles
-                const ImU32 colX = (hoveredAxis == GizmoAxis::X) ? IM_COL32(250, 204, 21, 255)
-                                                                 : IM_COL32(239, 68, 68, 255);
-                const ImU32 colY = (hoveredAxis == GizmoAxis::Y) ? IM_COL32(250, 204, 21, 255)
-                                                                 : IM_COL32(34, 197, 94, 255);
-                const ImU32 colZ = (hoveredAxis == GizmoAxis::Z) ? IM_COL32(250, 204, 21, 255)
-                                                                 : IM_COL32(59, 130, 246, 255);
+                const ImU32 hoverCol = ImGui::GetColorU32(toImVec4(theme.colorAxisW));
+                const ImU32 colX = (hoveredAxis == GizmoAxis::X)
+                                       ? hoverCol
+                                       : ImGui::GetColorU32(toImVec4(theme.colorAxisX));
+                const ImU32 colY = (hoveredAxis == GizmoAxis::Y)
+                                       ? hoverCol
+                                       : ImGui::GetColorU32(toImVec4(theme.colorAxisY));
+                const ImU32 colZ = (hoveredAxis == GizmoAxis::Z)
+                                       ? hoverCol
+                                       : ImGui::GetColorU32(toImVec4(theme.colorAxisZ));
 
                 const float thX = (hoveredAxis == GizmoAxis::X) ? 3.5F : 2.2F;
                 const float thY = (hoveredAxis == GizmoAxis::Y) ? 3.5F : 2.2F;

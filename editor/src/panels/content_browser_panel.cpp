@@ -13,6 +13,7 @@
 #include "editor/hierarchy_panel.h"
 #include "editor/selection_model.h"
 #include "editor/workspace_manager.h"
+#include "imgui_utils.h"
 #include "physics/physics_components.h"
 #include "render/asset_manager.h"
 #include "render/gltf_scene_importer.h"
@@ -212,27 +213,32 @@ void ContentBrowserPanel::drawToolbar(EditorContext& ctx) {
     ImGui::SameLine();
 
     // 3. View Mode Toggle (Grid / List)
+    const auto& theme = getActiveThemeColors();
     const bool isGrid = (controller_.getViewMode() == ContentViewMode::Grid);
     if (isGrid) {
-        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.23F, 0.51F, 0.96F, 1.0F));
+        ImGui::PushStyleColor(ImGuiCol_Button, toImVec4(theme.accentPrimary));
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, toImVec4(theme.accentHovered));
+        ImGui::PushStyleColor(ImGuiCol_Text, toImVec4(theme.textInverse));
     }
     if (ImGui::Button("Grid", ImVec2(42.0F, 0.0F))) {
         controller_.setViewMode(ContentViewMode::Grid);
     }
     if (isGrid) {
-        ImGui::PopStyleColor();
+        ImGui::PopStyleColor(3);
     }
 
     ImGui::SameLine();
     const bool isList = (controller_.getViewMode() == ContentViewMode::List);
     if (isList) {
-        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.23F, 0.51F, 0.96F, 1.0F));
+        ImGui::PushStyleColor(ImGuiCol_Button, toImVec4(theme.accentPrimary));
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, toImVec4(theme.accentHovered));
+        ImGui::PushStyleColor(ImGuiCol_Text, toImVec4(theme.textInverse));
     }
     if (ImGui::Button("List", ImVec2(42.0F, 0.0F))) {
         controller_.setViewMode(ContentViewMode::List);
     }
     if (isList) {
-        ImGui::PopStyleColor();
+        ImGui::PopStyleColor(3);
     }
 
     ImGui::SameLine();
@@ -1121,7 +1127,8 @@ void ContentBrowserPanel::drawModals() {
         ImGui::Spacing();
 
         if (isDeleteNonEmptyDir_) {
-            ImGui::TextColored(ImVec4(1.0F, 0.4F, 0.4F, 1.0F), "WARNING: Non-empty folder!");
+            const auto& theme = getActiveThemeColors();
+            ImGui::TextColored(toImVec4(theme.statusError), "WARNING: Non-empty folder!");
             ImGui::Text("This folder contains files or subdirectories.");
             ImGui::Text("Are you sure you want to permanently delete it and all its contents?");
         } else {
@@ -1154,7 +1161,8 @@ void ContentBrowserPanel::drawModals() {
 
     if (ImGui::BeginPopupModal("Filesystem Error##Modal", nullptr,
                                ImGuiWindowFlags_AlwaysAutoResize)) {
-        ImGui::TextColored(ImVec4(1.0F, 0.35F, 0.35F, 1.0F), "Operation Failed:");
+        const auto& theme = getActiveThemeColors();
+        ImGui::TextColored(toImVec4(theme.statusError), "Operation Failed:");
         ImGui::TextWrapped("%s", errorMessage_.c_str());
 
         ImGui::Spacing();
