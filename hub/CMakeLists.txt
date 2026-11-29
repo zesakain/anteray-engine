@@ -18,6 +18,7 @@ target_include_directories(anteray_hub_core
 target_link_libraries(anteray_hub_core
     PUBLIC
         anteray::engine_core
+        anteray::engine_platform
     PRIVATE
         anteray::engine_flags
 )

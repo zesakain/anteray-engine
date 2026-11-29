@@ -3,38 +3,16 @@
 
 #include "hub/engine_launcher.h"
 
+#include "platform/host_os.h"
+
 #include <array>
 #include <cstdlib>
 #include <sstream>
 #include <system_error>
 
-#if defined(_WIN32)
-#include <windows.h>
-#else
-#include <cerrno>
-#include <cstring>
-#include <sys/types.h>
-#include <unistd.h>
-#endif
-
 namespace eng::hub {
 
 namespace {
-
-bool isExecutableFile(const std::filesystem::path& p) {
-    if (p.empty()) {
-        return false;
-    }
-    std::error_code ec;
-    if (!std::filesystem::exists(p, ec) || !std::filesystem::is_regular_file(p, ec)) {
-        return false;
-    }
-#if defined(_WIN32)
-    return true;
-#else
-    return ::access(p.c_str(), X_OK) == 0;
-#endif
-}
 
 std::string inferBuildFlavor(const std::filesystem::path& exePath) {
     const std::string s = exePath.generic_string();
@@ -99,11 +77,8 @@ EngineInstallation EngineLauncher::discover(const std::filesystem::path& hubExec
         info.repositoryRoot = findRepositoryRoot(hubExecutablePath);
     }
 
-#if defined(_WIN32)
-    constexpr const char* kExeName = "anteray.exe";
-#else
-    constexpr const char* kExeName = "anteray";
-#endif
+    const std::string exeName =
+        std::string("anteray") + std::string(platform::host::getExecutableExtension());
 
     std::vector<std::filesystem::path> candidates;
     if (!overrideExecutable.empty()) {
@@ -118,11 +93,11 @@ EngineInstallation EngineLauncher::discover(const std::filesystem::path& hubExec
             "build/release-editor/bin",
         };
         for (const char* relBin : kEditorBins) {
-            candidates.push_back(info.repositoryRoot / relBin / kExeName);
+            candidates.push_back(info.repositoryRoot / relBin / exeName);
         }
     }
     if (!hubExecutablePath.empty()) {
-        candidates.push_back(hubExecutablePath.parent_path() / kExeName);
+        candidates.push_back(hubExecutablePath.parent_path() / exeName);
     }
     if (!info.repositoryRoot.empty()) {
         static constexpr std::array<const char*, 3> kFallbackBins{
@@ -131,27 +106,23 @@ EngineInstallation EngineLauncher::discover(const std::filesystem::path& hubExec
             "build/debug/bin",
         };
         for (const char* relBin : kFallbackBins) {
-            candidates.push_back(info.repositoryRoot / relBin / kExeName);
+            candidates.push_back(info.repositoryRoot / relBin / exeName);
         }
     }
 
     if (const char* pathEnv = std::getenv("PATH"); pathEnv != nullptr) {
         std::stringstream ss(pathEnv);
         std::string dir;
-#if defined(_WIN32)
-        constexpr char kSep = ';';
-#else
-        constexpr char kSep = ':';
-#endif
-        while (std::getline(ss, dir, kSep)) {
+        const char sep = platform::host::getPathListSeparator();
+        while (std::getline(ss, dir, sep)) {
             if (!dir.empty()) {
-                candidates.push_back(std::filesystem::path(dir) / kExeName);
+                candidates.push_back(std::filesystem::path(dir) / exeName);
             }
         }
     }
 
     for (const auto& candidate : candidates) {
-        if (isExecutableFile(candidate)) {
+        if (platform::host::isExecutableFile(candidate)) {
             std::filesystem::path canonical = std::filesystem::weakly_canonical(candidate, ec);
             info.executablePath = ec ? candidate : canonical;
             info.buildFlavor = inferBuildFlavor(info.executablePath);
@@ -198,69 +169,12 @@ EngineLauncher::buildSceneLaunchArgs(const std::filesystem::path& scenePath) {
 Result<uint64_t> EngineLauncher::launchDetached(const std::filesystem::path& executablePath,
                                                 const std::vector<std::string>& args,
                                                 const std::filesystem::path& workingDir) {
-    if (!isExecutableFile(executablePath)) {
+    if (!platform::host::isExecutableFile(executablePath)) {
         return Error{.code = ErrorCode::InvalidState,
                      .message = "ANTERAY executable not found or not executable"};
     }
 
-    std::error_code ec;
-    if (!workingDir.empty() && (!std::filesystem::exists(workingDir, ec) ||
-                                !std::filesystem::is_directory(workingDir, ec))) {
-        return Error{.code = ErrorCode::InvalidState,
-                     .message = "Launch working directory does not exist"};
-    }
-
-#if defined(_WIN32)
-    std::string cmdLine = "\"" + executablePath.string() + "\"";
-    for (const auto& a : args) {
-        cmdLine += " \"" + a + "\"";
-    }
-    STARTUPINFOA si{};
-    si.cb = sizeof(si);
-    PROCESS_INFORMATION pi{};
-    const std::string cwdStr = workingDir.string();
-    const char* cwdPtr = cwdStr.empty() ? nullptr : cwdStr.c_str();
-    if (!CreateProcessA(nullptr, cmdLine.data(), nullptr, nullptr, FALSE,
-                        DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP, nullptr, cwdPtr, &si, &pi)) {
-        return Error{.code = ErrorCode::InvalidState, .message = "CreateProcessA failed"};
-    }
-    const uint64_t pid = static_cast<uint64_t>(pi.dwProcessId);
-    CloseHandle(pi.hThread);
-    CloseHandle(pi.hProcess);
-    return pid;
-#else
-    const pid_t pid = ::fork();
-    if (pid < 0) {
-        return Error{.code = ErrorCode::InvalidState, .message = "Failed to fork child process"};
-    }
-    if (pid == 0) {
-        (void)::setsid();
-        if (!workingDir.empty()) {
-            if (::chdir(workingDir.c_str()) != 0) {
-                _exit(127);
-            }
-        }
-
-        std::vector<std::string> storage;
-        storage.reserve(1U + args.size());
-        storage.push_back(executablePath.string());
-        for (const auto& a : args) {
-            storage.push_back(a);
-        }
-
-        std::vector<char*> argvPtrs;
-        argvPtrs.reserve(storage.size() + 1U);
-        for (auto& s : storage) {
-            argvPtrs.push_back(s.data());
-        }
-        argvPtrs.push_back(nullptr);
-
-        ::execv(executablePath.c_str(), argvPtrs.data());
-        _exit(127);
-    }
-
-    return static_cast<uint64_t>(pid);
-#endif
+    return platform::host::launchProcess(executablePath, args, workingDir, true);
 }
 
 } // namespace eng::hub
