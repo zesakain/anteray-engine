@@ -332,10 +332,29 @@ static void testThemeTokens() {
     TEST_CHECK(EditorIcons::kCamera != nullptr && EditorIcons::kCamera[0] != '\0');
     TEST_CHECK(EditorIcons::kMesh != nullptr && EditorIcons::kMesh[0] != '\0');
 
-    // 7. Test Theme Metrics
+    // 7. Test Theme Metrics (0-3 px sharp geometry & 8pt spacing)
     TEST_CHECK(ThemeMetrics::kToolbarHeight >= 40.0F);
     TEST_CHECK(ThemeMetrics::kStatusBarHeight >= 24.0F);
     TEST_CHECK(ThemeMetrics::kSpacingM == 8.0F);
+    TEST_CHECK(ThemeMetrics::kWindowRounding == 0.0F);
+    TEST_CHECK(ThemeMetrics::kFrameRounding <= 3.0F);
+    TEST_CHECK(ThemeMetrics::kPopupRounding <= 3.0F);
+    TEST_CHECK(ThemeMetrics::kTabRounding <= 3.0F);
+    TEST_CHECK(ThemeMetrics::kSplitterSize > 0.0F);
+
+    // 8. Test Theme Typography & Motion tokens
+    TEST_CHECK(ThemeTypography::kHeadingSize > ThemeTypography::kBodySize);
+    TEST_CHECK(ThemeTypography::kBodySize > ThemeTypography::kSecondarySize);
+    TEST_CHECK(ThemeMotion::kHoverDurationSec > 0.0F && ThemeMotion::kHoverDurationSec <= 0.25F);
+    TEST_CHECK(ThemeMotion::easeOutCubic(0.0F) == 0.0F);
+    TEST_CHECK(ThemeMotion::easeOutCubic(1.0F) == 1.0F);
+    TEST_CHECK(ThemeMotion::easeOutCubic(0.5F) > 0.5F);
+    TEST_CHECK(ThemeMotion::stepToward(0.0F, true, 0.05F, 0.10F) == 0.5F);
+    TEST_CHECK(ThemeMotion::stepToward(0.5F, false, 0.05F, 0.10F) == 0.0F);
+
+    // 9. Font stack helpers must remain no-op safe without an active ImGui context
+    pushEditorFont(EditorFontRole::Heading);
+    popEditorFont();
 
     std::cout << "[PASS] testThemeTokens\n";
 }
