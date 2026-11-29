@@ -87,31 +87,7 @@ void ConsolePanel::draw([[maybe_unused]] EditorContext& ctx) {
             ImGui::TableSetupColumn("Message", ImGuiTableColumnFlags_WidthStretch);
             ImGui::TableHeadersRow();
 
-            for (size_t i = 0; i < logger.count(); ++i) {
-                const auto* record = logger.peek(i);
-                if (record == nullptr) {
-                    continue;
-                }
-
-                // Filter by level
-                if (selectedLogLevel_ == 1 && record->level < LogLevel::Info) {
-                    continue;
-                }
-                if (selectedLogLevel_ == 2 && record->level < LogLevel::Warning) {
-                    continue;
-                }
-                if (selectedLogLevel_ == 3 && record->level < LogLevel::Error) {
-                    continue;
-                }
-
-                // Filter by search text
-                if (filterBuffer_[0] != '\0') {
-                    std::string_view msg(record->message.data(), record->messageLength);
-                    if (msg.find(filterBuffer_.data()) == std::string_view::npos) {
-                        continue;
-                    }
-                }
-
+            auto renderLogRow = [&](size_t i, const LogRecord* record) {
                 ImGui::TableNextRow();
 
                 // Column 1: Level badge
@@ -140,6 +116,49 @@ void ConsolePanel::draw([[maybe_unused]] EditorContext& ctx) {
                 ImGui::TableSetColumnIndex(2);
                 ImGui::TextColored(badgeColor, "%.*s", static_cast<int>(record->messageLength),
                                    record->message.data());
+            };
+
+            const bool isUnfiltered = (selectedLogLevel_ == 0 && filterBuffer_[0] == '\0');
+            if (isUnfiltered) {
+                ImGuiListClipper clipper;
+                clipper.Begin(static_cast<int>(logger.count()));
+                while (clipper.Step()) {
+                    for (int row = clipper.DisplayStart; row < clipper.DisplayEnd; ++row) {
+                        const size_t i = static_cast<size_t>(row);
+                        const auto* record = logger.peek(i);
+                        if (record != nullptr) {
+                            renderLogRow(i, record);
+                        }
+                    }
+                }
+            } else {
+                for (size_t i = 0; i < logger.count(); ++i) {
+                    const auto* record = logger.peek(i);
+                    if (record == nullptr) {
+                        continue;
+                    }
+
+                    // Filter by level
+                    if (selectedLogLevel_ == 1 && record->level < LogLevel::Info) {
+                        continue;
+                    }
+                    if (selectedLogLevel_ == 2 && record->level < LogLevel::Warning) {
+                        continue;
+                    }
+                    if (selectedLogLevel_ == 3 && record->level < LogLevel::Error) {
+                        continue;
+                    }
+
+                    // Filter by search text
+                    if (filterBuffer_[0] != '\0') {
+                        std::string_view msg(record->message.data(), record->messageLength);
+                        if (msg.find(filterBuffer_.data()) == std::string_view::npos) {
+                            continue;
+                        }
+                    }
+
+                    renderLogRow(i, record);
+                }
             }
 
             if (autoScroll_ && ImGui::GetScrollY() >= ImGui::GetScrollMaxY()) {

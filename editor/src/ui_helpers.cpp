@@ -234,6 +234,12 @@ bool drawIconButton(const char* id, const char* icon, const char* tooltip, bool 
     ImVec2 btnSize(width, height > 0.0F ? height : ThemeMetrics::kButtonHeightStandard);
     bool clicked = ImGui::Button(icon, btnSize);
 
+    if (ImGui::IsItemFocused()) {
+        ImGui::GetWindowDrawList()->AddRect(ImGui::GetItemRectMin(), ImGui::GetItemRectMax(),
+                                            ImGui::GetColorU32(toImVec4(theme.borderFocus)),
+                                            ThemeMetrics::kFrameRounding, 0, 1.5F);
+    }
+
     ImGui::PopStyleColor(4);
 
     if (tooltip != nullptr && ImGui::IsItemHovered()) {
@@ -302,6 +308,12 @@ bool drawTransportButton(const char* icon, const char* label, const Color4f& acc
     char btnText[64];
     std::snprintf(btnText, sizeof(btnText), " %s %s ", icon, label);
     bool clicked = ImGui::Button(btnText, ImVec2(0.0F, ThemeMetrics::kButtonHeightStandard));
+
+    if (ImGui::IsItemFocused()) {
+        ImGui::GetWindowDrawList()->AddRect(ImGui::GetItemRectMin(), ImGui::GetItemRectMax(),
+                                            ImGui::GetColorU32(toImVec4(theme.borderFocus)),
+                                            ThemeMetrics::kFrameRounding, 0, 1.5F);
+    }
 
     ImGui::PopStyleColor(4);
     ImGui::EndDisabled();

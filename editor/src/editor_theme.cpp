@@ -165,6 +165,8 @@ void applyEditorTheme(const ThemeColors& colors) {
     style.WindowMenuButtonPosition = ImGuiDir_Right;
     style.ColorButtonPosition = ImGuiDir_Right;
     style.HoverStationaryDelay = ThemeMotion::kHoverDurationSec;
+    style.HoverDelayNormal = ThemeMotion::kHoverDurationSec;
+    style.HoverDelayShort = ThemeMotion::kHoverDurationSec * 0.5F;
 }
 
 ThemeType getActiveThemeType() noexcept {

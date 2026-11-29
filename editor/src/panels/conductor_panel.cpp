@@ -114,36 +114,36 @@ void ConductorPanel::draw(EditorContext& ctx) {
 
             // 2. Lifecycle State Machine
             const char* stateStr = "Active";
-            ImVec4 stateColor = ImVec4(0.06F, 0.73F, 0.51F, 1.0F);
+            ImVec4 stateColor = toImVec4(theme.statusSuccess);
 
             switch (state) {
             case framework::ConductorState::Uninitialized:
                 stateStr = "Uninitialized";
-                stateColor = ImVec4(0.5F, 0.5F, 0.5F, 1.0F);
+                stateColor = toImVec4(theme.textMuted);
                 break;
             case framework::ConductorState::Active:
                 stateStr = "Active (Authoritative Steady State)";
-                stateColor = ImVec4(0.06F, 0.73F, 0.51F, 1.0F);
+                stateColor = toImVec4(theme.statusSuccess);
                 break;
             case framework::ConductorState::Preparing:
                 stateStr = "Preparing (Standby Incremental Budget)";
-                stateColor = ImVec4(0.96F, 0.62F, 0.04F, 1.0F);
+                stateColor = toImVec4(theme.statusWarning);
                 break;
             case framework::ConductorState::Prepared:
                 stateStr = "Prepared (Ready to Commit Transition)";
-                stateColor = ImVec4(0.38F, 0.74F, 0.98F, 1.0F);
+                stateColor = toImVec4(theme.statusInfo);
                 break;
             case framework::ConductorState::Committing:
                 stateStr = "Committing (Cache Validation <= 0.2ms)";
-                stateColor = ImVec4(0.7F, 0.4F, 0.9F, 1.0F);
+                stateColor = toImVec4(theme.accentPrimary);
                 break;
             case framework::ConductorState::Transitioning:
                 stateStr = "Transitioning (Slow-Motion Transition Curve)";
-                stateColor = ImVec4(0.85F, 0.35F, 0.85F, 1.0F);
+                stateColor = toImVec4(theme.accentHovered);
                 break;
             case framework::ConductorState::Terminated:
                 stateStr = "Terminated";
-                stateColor = ImVec4(0.94F, 0.27F, 0.27F, 1.0F);
+                stateColor = toImVec4(theme.statusError);
                 break;
             }
 
