@@ -107,11 +107,19 @@ struct WorkloadBenchmarkResult {
 };
 
 static std::string captureNvidiaSmi(uint32_t gpuId) {
+#if defined(_WIN32)
+    std::string cmd =
+        "nvidia-smi --id=" + std::to_string(gpuId) +
+        " --query-gpu=name,utilization.gpu,utilization.memory,clocks.current.graphics,"
+        "power.draw,temperature.gpu --format=csv,noheader,nounits 2>NUL";
+    FILE* pipe = _popen(cmd.c_str(), "r");
+#else
     std::string cmd =
         "nvidia-smi --id=" + std::to_string(gpuId) +
         " --query-gpu=name,utilization.gpu,utilization.memory,clocks.current.graphics,"
         "power.draw,temperature.gpu --format=csv,noheader,nounits 2>/dev/null";
     FILE* pipe = popen(cmd.c_str(), "r");
+#endif
     if (!pipe) {
         return "N/A";
     }
@@ -120,7 +128,11 @@ static std::string captureNvidiaSmi(uint32_t gpuId) {
     while (fgets(buffer, sizeof(buffer), pipe) != nullptr) {
         result += buffer;
     }
+#if defined(_WIN32)
+    _pclose(pipe);
+#else
     pclose(pipe);
+#endif
     while (!result.empty() && (result.back() == '\n' || result.back() == '\r')) {
         result.pop_back();
     }
