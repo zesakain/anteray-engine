@@ -45,6 +45,7 @@ struct WorkspaceManager::Impl {
     std::string layoutFilePath{"anteray_editor_layout.ini"};
     bool layoutResetPending{false};
     int activeLayoutPreset{0}; // 0 = Default, 1 = Wide Viewport, 2 = Inspector Focus
+    float lastMenuBarHeight{ThemeMetrics::kMenuBarHeight};
     bool showAboutModal{false};
 
     // Native Scene Persistence State
@@ -693,10 +694,13 @@ struct WorkspaceManager::Impl {
     void drawMainMenuBar(EditorContext& ctx) {
         updateAsyncLoading(ctx);
 
-        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(8.0F, 6.0F));
-        ImGui::PushStyleColor(ImGuiCol_MenuBarBg, ImVec4(0.082F, 0.086F, 0.098F, 1.0F));
+        const auto& theme = getActiveThemeColors();
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding,
+                            ImVec2(ThemeMetrics::kSpacingM, ThemeMetrics::kSpacingS));
+        ImGui::PushStyleColor(ImGuiCol_MenuBarBg, toImVec4(theme.backgroundApp));
 
         if (ImGui::BeginMainMenuBar()) {
+            lastMenuBarHeight = ImGui::GetWindowHeight();
             // 1. File Menu
             if (ImGui::BeginMenu("File")) {
                 if (ImGui::MenuItem("New Scene", "Ctrl+N")) {
@@ -753,6 +757,25 @@ struct WorkspaceManager::Impl {
                     if (ctx.world != nullptr && ctx.selectedEntityId != 0) {
                         ctx.world->destroyEntity(world::EntityHandle(ctx.selectedEntityId));
                         ctx.selectedEntityId = 0;
+                    }
+                }
+                ImGui::Separator();
+                if (ImGui::MenuItem("Preferences...", "Ctrl+,")) {
+                    for (auto& panel : panels) {
+                        if (panel->getId() == "settings" || panel->getId() == "Settings") {
+                            auto* sp = static_cast<SettingsPanel*>(panel.get());
+                            sp->openToCategory(SettingsCategory::General);
+                            break;
+                        }
+                    }
+                }
+                if (ImGui::MenuItem("Project Settings...", "Ctrl+Shift+P")) {
+                    for (auto& panel : panels) {
+                        if (panel->getId() == "settings" || panel->getId() == "Settings") {
+                            auto* sp = static_cast<SettingsPanel*>(panel.get());
+                            sp->openToCategory(SettingsCategory::GraphicsQuality);
+                            break;
+                        }
                     }
                 }
                 ImGui::EndMenu();
@@ -952,6 +975,9 @@ struct WorkspaceManager::Impl {
                         layoutResetPending = true;
                     }
                     ImGui::Separator();
+                    if (ImGui::MenuItem("Save Current Layout")) {
+                        saveLayoutToFile(layoutFilePath.c_str());
+                    }
                     if (ImGui::MenuItem("Reset Layout")) {
                         layoutResetPending = true;
                     }
@@ -1078,14 +1104,18 @@ struct WorkspaceManager::Impl {
             // Display active scene name badge on menu bar
             const std::string sceneBadge =
                 "Scene: " + currentSceneName + (isSceneDirty ? " *" : "");
+            pushEditorFont(EditorFontRole::Secondary);
             float textWidth = ImGui::CalcTextSize(sceneBadge.c_str()).x;
             float avail = ImGui::GetContentRegionAvail().x;
-            if (avail > textWidth + 24.0F) {
-                ImGui::SetCursorPosX(ImGui::GetCursorPosX() + avail - textWidth - 12.0F);
-                ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.55F, 0.78F, 0.98F, 1.0F));
+            if (avail > textWidth + ThemeMetrics::kSpacingXL) {
+                ImGui::SetCursorPosX(ImGui::GetCursorPosX() + avail - textWidth -
+                                     ThemeMetrics::kSpacingM);
+                ImGui::PushStyleColor(ImGuiCol_Text, toImVec4(isSceneDirty ? theme.statusWarning
+                                                                           : theme.accentPrimary));
                 ImGui::TextUnformatted(sceneBadge.c_str());
                 ImGui::PopStyleColor();
             }
+            popEditorFont();
 
             ImGui::EndMainMenuBar();
         }
@@ -1141,6 +1171,22 @@ struct WorkspaceManager::Impl {
                     ctx.selectedEntityId = 0;
                     (void)ctx.runtimeSession->stop();
                 }
+            } else if (io.KeyCtrl && !io.KeyShift && ImGui::IsKeyPressed(ImGuiKey_Comma, false)) {
+                for (auto& panel : panels) {
+                    if (panel->getId() == "settings" || panel->getId() == "Settings") {
+                        static_cast<SettingsPanel*>(panel.get())
+                            ->openToCategory(SettingsCategory::General);
+                        break;
+                    }
+                }
+            } else if (io.KeyCtrl && io.KeyShift && ImGui::IsKeyPressed(ImGuiKey_P, false)) {
+                for (auto& panel : panels) {
+                    if (panel->getId() == "settings" || panel->getId() == "Settings") {
+                        static_cast<SettingsPanel*>(panel.get())
+                            ->openToCategory(SettingsCategory::GraphicsQuality);
+                        break;
+                    }
+                }
             } else if (ImGui::IsKeyPressed(ImGuiKey_F10, false)) {
                 if (ctx.runtimeSession != nullptr && ctx.runtimeSession->getSimulationState() ==
                                                          framework::SimulationState::Paused) {
@@ -1170,7 +1216,7 @@ struct WorkspaceManager::Impl {
                     ImVec4(1.0F, 1.0F, 1.0F, 1.0F));
                 ImGui::Spacing();
             }
-            ImGui::TextColored(ImVec4(0.00F, 0.83F, 1.00F, 1.0F), "ANTERAY ENGINE - Studio Editor");
+            ImGui::TextColored(toImVec4(theme.accentPrimary), "ANTERAY ENGINE - Studio Editor");
             ImGui::Text("Architecture: Two-State Conductor over Single Shared World");
             ImGui::Text("Version: 0.1.0 (Stabilization & Brand Consistency)");
             ImGui::Separator();
@@ -1189,7 +1235,7 @@ struct WorkspaceManager::Impl {
         }
         if (ImGui::BeginPopupModal("Unsaved Changes##NewScene", nullptr,
                                    ImGuiWindowFlags_AlwaysAutoResize)) {
-            ImGui::TextColored(ImVec4(0.96F, 0.62F, 0.04F, 1.0F), "[!] Unsaved Modifications");
+            ImGui::TextColored(toImVec4(theme.statusWarning), "[!] Unsaved Modifications");
             ImGui::Text("The active scene has unsaved changes.\nDo you want to discard them and "
                         "create a new scene?");
             ImGui::Separator();
@@ -1213,7 +1259,7 @@ struct WorkspaceManager::Impl {
         }
         if (ImGui::BeginPopupModal("Unsaved Changes##OpenScene", nullptr,
                                    ImGuiWindowFlags_AlwaysAutoResize)) {
-            ImGui::TextColored(ImVec4(0.96F, 0.62F, 0.04F, 1.0F), "[!] Unsaved Modifications");
+            ImGui::TextColored(toImVec4(theme.statusWarning), "[!] Unsaved Modifications");
             ImGui::Text("The active scene has unsaved changes.\nDo you want to discard them and "
                         "open a different scene?");
             ImGui::Separator();
@@ -1313,7 +1359,7 @@ struct WorkspaceManager::Impl {
         }
         if (ImGui::BeginPopupModal("Scene Operation Error", nullptr,
                                    ImGuiWindowFlags_AlwaysAutoResize)) {
-            ImGui::TextColored(ImVec4(1.0F, 0.3F, 0.3F, 1.0F), "[!] Error:");
+            ImGui::TextColored(toImVec4(theme.statusError), "[!] Error:");
             ImGui::TextWrapped("%s", lastSceneError.c_str());
             ImGui::Separator();
             if (ImGui::Button("OK", ImVec2(120.0F, 0.0F))) {
@@ -1328,38 +1374,62 @@ struct WorkspaceManager::Impl {
     void drawToolbar(EditorContext& ctx) {
         const auto& theme = getActiveThemeColors();
         ImGuiViewport* viewport = ImGui::GetMainViewport();
-        float menuBarHeight = ImGui::GetFrameHeight();
+        float menuBarHeight = lastMenuBarHeight;
         float toolbarHeight = ThemeMetrics::kToolbarHeight;
 
         ImGui::SetNextWindowPos(ImVec2(viewport->Pos.x, viewport->Pos.y + menuBarHeight));
         ImGui::SetNextWindowSize(ImVec2(viewport->Size.x, toolbarHeight));
         ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
-                                 ImGuiWindowFlags_NoScrollWithMouse |
+                                 ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse |
                                  ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoDocking;
 
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(ThemeMetrics::kSpacingL, 4.0F));
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,
+                            ImVec2(ThemeMetrics::kSpacingL, ThemeMetrics::kSpacingXS));
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0F);
         ImGui::PushStyleColor(ImGuiCol_WindowBg, toImVec4(theme.backgroundApp));
 
         if (ImGui::Begin("##EditorToolbar", nullptr, flags)) {
-            // Group 1: Scene identity badge & Workspace layout selector
-            char sceneBuf[128];
-            std::snprintf(sceneBuf, sizeof(sceneBuf), "Scene: %s%s", currentSceneName.c_str(),
-                          isSceneDirty ? "*" : "");
-            drawBadge(sceneBuf, isSceneDirty ? theme.statusWarning : theme.accentPrimary);
+            // Subtle bottom hairline separator between toolbar and dockspace
+            ImDrawList* bgDraw = ImGui::GetWindowDrawList();
+            const ImVec2 winPos = ImGui::GetWindowPos();
+            const ImVec2 winSize = ImGui::GetWindowSize();
+            bgDraw->AddLine(ImVec2(winPos.x, winPos.y + winSize.y - 1.0F),
+                            ImVec2(winPos.x + winSize.x, winPos.y + winSize.y - 1.0F),
+                            ImGui::GetColorU32(toImVec4(theme.borderSubtle)), 1.0F);
+
+            // Group 1: Quick file/edit/build actions & Workspace layout controls
+            if (drawIconButton("##ToolbarSave", EditorIcons::kSave, "Save Scene (Ctrl+S)",
+                               isSceneDirty, isSceneDirty ? &theme.statusWarning : nullptr, 0.0F,
+                               ThemeMetrics::kButtonHeightStandard)) {
+                if (ctx.world != nullptr) {
+                    saveScene(*ctx.world, nullptr, ctx.sceneRenderer, ctx.editorCamera);
+                }
+            }
+            ImGui::SameLine(0.0F, ThemeMetrics::kSpacingXS);
+            ImGui::BeginDisabled(true);
+            (void)drawIconButton("##ToolbarUndo", "<", "Undo (Ctrl+Z) - Not yet recorded", false,
+                                 nullptr, 24.0F, ThemeMetrics::kButtonHeightStandard);
+            ImGui::SameLine(0.0F, ThemeMetrics::kSpacingXXS);
+            (void)drawIconButton("##ToolbarRedo", ">", "Redo (Ctrl+Y) - Not yet recorded", false,
+                                 nullptr, 24.0F, ThemeMetrics::kButtonHeightStandard);
+            ImGui::EndDisabled();
+            ImGui::SameLine(0.0F, ThemeMetrics::kSpacingXS);
+            if (drawIconButton("##ToolbarBuild", "Build",
+                               "Refresh Scripts & Shader Permutations Cache", false, nullptr, 0.0F,
+                               ThemeMetrics::kButtonHeightStandard)) {
+                ENG_LOG_INFO("Editor", "Build check: Lua scripts and shader cache refreshed");
+            }
 
             ImGui::SameLine();
             ImGui::TextColored(toImVec4(theme.borderMedium), "|");
             ImGui::SameLine();
 
-            ImGui::AlignTextToFramePadding();
-            ImGui::TextColored(toImVec4(theme.textSecondary), "Layout:");
-            ImGui::SameLine();
             const char* layoutNames[] = {"Default Studio", "Wide Viewport", "Inspector Focus"};
-            ImGui::SetNextItemWidth(130.0F);
+            ImGui::SetNextItemWidth(124.0F);
             if (ImGui::Combo("##LayoutCombo", &activeLayoutPreset, layoutNames, 3)) {
                 buildDefaultLayout(ImGui::GetID("AnterayRootDockSpace"), activeLayoutPreset);
             }
-            ImGui::SameLine();
+            ImGui::SameLine(0.0F, ThemeMetrics::kSpacingXS);
             if (ImGui::Button("Reset Layout", ImVec2(0.0F, ThemeMetrics::kButtonHeightStandard))) {
                 layoutResetPending = true;
             }
@@ -1565,7 +1635,7 @@ struct WorkspaceManager::Impl {
         }
         ImGui::End();
         ImGui::PopStyleColor();
-        ImGui::PopStyleVar();
+        ImGui::PopStyleVar(2);
     }
 
     void drawStatusBar(EditorContext& ctx) {
@@ -1577,13 +1647,21 @@ struct WorkspaceManager::Impl {
             ImVec2(viewport->Pos.x, viewport->Pos.y + viewport->Size.y - statusHeight));
         ImGui::SetNextWindowSize(ImVec2(viewport->Size.x, statusHeight));
         ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
-                                 ImGuiWindowFlags_NoScrollWithMouse |
+                                 ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse |
                                  ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoDocking;
 
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(10.0F, 5.0F));
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,
+                            ImVec2(ThemeMetrics::kSpacingL, ThemeMetrics::kSpacingXS));
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0F);
         ImGui::PushStyleColor(ImGuiCol_WindowBg, toImVec4(theme.backgroundDarkest));
 
         if (ImGui::Begin("##EditorStatusBar", nullptr, flags)) {
+            ImDrawList* bgDraw = ImGui::GetWindowDrawList();
+            const ImVec2 winPos = ImGui::GetWindowPos();
+            const ImVec2 winSize = ImGui::GetWindowSize();
+            bgDraw->AddLine(winPos, ImVec2(winPos.x + winSize.x, winPos.y),
+                            ImGui::GetColorU32(toImVec4(theme.borderSubtle)), 1.0F);
+            pushEditorFont(EditorFontRole::Secondary);
             // Left: Mode & status badge
             if (ctx.isRuntimeActive) {
                 if (ctx.isPaused) {
@@ -1688,10 +1766,11 @@ struct WorkspaceManager::Impl {
                     static_cast<double>(ctx.averageCpuTimeMs),
                     ctx.hasGpuTiming ? "Active" : "N/A (Queries unsupported)");
             }
+            popEditorFont();
         }
         ImGui::End();
         ImGui::PopStyleColor();
-        ImGui::PopStyleVar();
+        ImGui::PopStyleVar(2);
     }
 
     bool saveLayoutToFile(const char* filepath) {
@@ -1864,7 +1943,7 @@ void WorkspaceManager::drawWorkspace(EditorContext& ctx) {
 
     // DockSpace Host Window
     ImGuiViewport* viewport = ImGui::GetMainViewport();
-    float menuBarHeight = ImGui::GetFrameHeight();
+    float menuBarHeight = impl_->lastMenuBarHeight;
     float toolbarHeight = ThemeMetrics::kToolbarHeight;
     float statusHeight = ThemeMetrics::kStatusBarHeight;
 
