@@ -108,11 +108,11 @@ bool drawVec3Control(const char* label, float values[3], float resetValue, float
 
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(3.0F, 0.0F));
 
-    // X Axis - Red
-    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.85F, 0.22F, 0.22F, 1.0F));
-    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.95F, 0.30F, 0.30F, 1.0F));
-    ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.70F, 0.15F, 0.15F, 1.0F));
-    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0F, 1.0F, 1.0F, 1.0F));
+    // X Axis
+    ImGui::PushStyleColor(ImGuiCol_Button, toImVec4(theme.colorAxisX));
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, toImVec4(theme.colorAxisX.withAlpha(0.85F)));
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive, toImVec4(theme.colorAxisX.withAlpha(0.70F)));
+    ImGui::PushStyleColor(ImGuiCol_Text, toImVec4(theme.textInverse));
     if (ImGui::Button("X", ImVec2(18.0F, 0.0F))) {
         values[0] = resetValue;
         modX = true;
@@ -126,11 +126,11 @@ bool drawVec3Control(const char* label, float values[3], float resetValue, float
     }
     ImGui::SameLine();
 
-    // Y Axis - Green
-    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.18F, 0.72F, 0.35F, 1.0F));
-    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.25F, 0.82F, 0.42F, 1.0F));
-    ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.12F, 0.58F, 0.28F, 1.0F));
-    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0F, 1.0F, 1.0F, 1.0F));
+    // Y Axis
+    ImGui::PushStyleColor(ImGuiCol_Button, toImVec4(theme.colorAxisY));
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, toImVec4(theme.colorAxisY.withAlpha(0.85F)));
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive, toImVec4(theme.colorAxisY.withAlpha(0.70F)));
+    ImGui::PushStyleColor(ImGuiCol_Text, toImVec4(theme.textInverse));
     if (ImGui::Button("Y", ImVec2(18.0F, 0.0F))) {
         values[1] = resetValue;
         modY = true;
@@ -144,11 +144,11 @@ bool drawVec3Control(const char* label, float values[3], float resetValue, float
     }
     ImGui::SameLine();
 
-    // Z Axis - Blue
-    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.20F, 0.52F, 0.95F, 1.0F));
-    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.30F, 0.62F, 0.98F, 1.0F));
-    ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.12F, 0.40F, 0.80F, 1.0F));
-    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0F, 1.0F, 1.0F, 1.0F));
+    // Z Axis
+    ImGui::PushStyleColor(ImGuiCol_Button, toImVec4(theme.colorAxisZ));
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, toImVec4(theme.colorAxisZ.withAlpha(0.85F)));
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive, toImVec4(theme.colorAxisZ.withAlpha(0.70F)));
+    ImGui::PushStyleColor(ImGuiCol_Text, toImVec4(theme.textInverse));
     if (ImGui::Button("Z", ImVec2(18.0F, 0.0F))) {
         values[2] = resetValue;
         modZ = true;

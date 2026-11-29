@@ -107,12 +107,15 @@ void applyEditorTheme(const ThemeColors& colors) {
     imColors[ImGuiCol_TabActive] = toImVec4(colors.backgroundPanel);
     imColors[ImGuiCol_TabUnfocused] = toImVec4(colors.backgroundApp);
     imColors[ImGuiCol_TabUnfocusedActive] = toImVec4(colors.surfaceHeader);
+    imColors[ImGuiCol_TabSelectedOverline] = toImVec4(colors.accentPrimary);
+    imColors[ImGuiCol_TabDimmedSelectedOverline] = toImVec4(colors.borderMedium);
 
 #if defined(ImGuiConfigFlags_DockingEnable)
     imColors[ImGuiCol_DockingPreview] =
         ImVec4(colors.accentPrimary.r, colors.accentPrimary.g, colors.accentPrimary.b, 0.30F);
     imColors[ImGuiCol_DockingEmptyBg] = toImVec4(colors.backgroundWorkspace);
 #endif
+    imColors[ImGuiCol_DragDropTarget] = toImVec4(colors.accentHovered);
 
     // Tables
     imColors[ImGuiCol_TableHeaderBg] = toImVec4(colors.surfaceHeader);
@@ -154,6 +157,14 @@ void applyEditorTheme(const ThemeColors& colors) {
     style.IndentSpacing = ThemeMetrics::kIndentSpacing;
     style.ScrollbarSize = ThemeMetrics::kScrollbarSize;
     style.GrabMinSize = ThemeMetrics::kGrabMinSize;
+    style.TabBarBorderSize = 1.0F;
+    style.TabBarOverlineSize = 2.0F;
+#if defined(ImGuiConfigFlags_DockingEnable)
+    style.DockingSeparatorSize = ThemeMetrics::kSplitterSize;
+#endif
+    style.WindowMenuButtonPosition = ImGuiDir_Right;
+    style.ColorButtonPosition = ImGuiDir_Right;
+    style.HoverStationaryDelay = ThemeMotion::kHoverDurationSec;
 }
 
 ThemeType getActiveThemeType() noexcept {
