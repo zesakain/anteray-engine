@@ -272,11 +272,14 @@ void SdlPlatform::shutdown() {
 }
 
 Result<std::unique_ptr<Platform>> createPlatform(const PlatformConfig& config) {
+    bool isHeadlessEnv = false;
+#if !defined(_WIN32) && !defined(__APPLE__)
     // NOLINTNEXTLINE(concurrency-mt-unsafe): std::getenv executed during single-threaded startup
     const char* displayEnv = std::getenv("DISPLAY");
     // NOLINTNEXTLINE(concurrency-mt-unsafe): std::getenv executed during single-threaded startup
     const char* waylandEnv = std::getenv("WAYLAND_DISPLAY");
-    const bool isHeadlessEnv = (displayEnv == nullptr && waylandEnv == nullptr);
+    isHeadlessEnv = (displayEnv == nullptr && waylandEnv == nullptr);
+#endif
     if (config.headless || isHeadlessEnv) {
         SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");
 #ifdef __linux__
