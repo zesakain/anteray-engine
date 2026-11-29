@@ -1160,8 +1160,9 @@ void VulkanCommandList::copyTextureToBuffer(TextureHandle srcTexture, BufferHand
         .image = srcImage,
         .subresourceRange =
             {
-                .aspectMask = isDepthFormat(texDesc->format) ? VK_IMAGE_ASPECT_DEPTH_BIT
-                                                             : VK_IMAGE_ASPECT_COLOR_BIT,
+                .aspectMask = static_cast<VkImageAspectFlags>(isDepthFormat(texDesc->format)
+                                                                  ? VK_IMAGE_ASPECT_DEPTH_BIT
+                                                                  : VK_IMAGE_ASPECT_COLOR_BIT),
                 .baseMipLevel = 0,
                 .levelCount = 1,
                 .baseArrayLayer = 0,
@@ -1188,8 +1189,9 @@ void VulkanCommandList::copyTextureToBuffer(TextureHandle srcTexture, BufferHand
         .bufferImageHeight = 0,
         .imageSubresource =
             {
-                .aspectMask = isDepthFormat(texDesc->format) ? VK_IMAGE_ASPECT_DEPTH_BIT
-                                                             : VK_IMAGE_ASPECT_COLOR_BIT,
+                .aspectMask = static_cast<VkImageAspectFlags>(isDepthFormat(texDesc->format)
+                                                                  ? VK_IMAGE_ASPECT_DEPTH_BIT
+                                                                  : VK_IMAGE_ASPECT_COLOR_BIT),
                 .mipLevel = 0,
                 .baseArrayLayer = 0,
                 .layerCount = 1,
