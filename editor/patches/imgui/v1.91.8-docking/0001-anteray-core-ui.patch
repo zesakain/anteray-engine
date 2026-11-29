@@ -1,0 +1,154 @@
+diff --git a/imgui.cpp b/imgui.cpp
+index 03674e3..fa4a17a 100644
+--- a/imgui.cpp
++++ b/imgui.cpp
+@@ -3797,7 +3797,9 @@ void ImGui::RenderFrame(ImVec2 p_min, ImVec2 p_max, ImU32 fill_col, bool borders
+     const float border_size = g.Style.FrameBorderSize;
+     if (borders && border_size > 0.0f)
+     {
++#ifndef ANTERAY_IMGUI_CUSTOMIZATION
+         window->DrawList->AddRect(p_min + ImVec2(1, 1), p_max + ImVec2(1, 1), GetColorU32(ImGuiCol_BorderShadow), rounding, 0, border_size);
++#endif
+         window->DrawList->AddRect(p_min, p_max, GetColorU32(ImGuiCol_Border), rounding, 0, border_size);
+     }
+ }
+@@ -3809,7 +3811,9 @@ void ImGui::RenderFrameBorder(ImVec2 p_min, ImVec2 p_max, float rounding)
+     const float border_size = g.Style.FrameBorderSize;
+     if (border_size > 0.0f)
+     {
++#ifndef ANTERAY_IMGUI_CUSTOMIZATION
+         window->DrawList->AddRect(p_min + ImVec2(1, 1), p_max + ImVec2(1, 1), GetColorU32(ImGuiCol_BorderShadow), rounding, 0, border_size);
++#endif
+         window->DrawList->AddRect(p_min, p_max, GetColorU32(ImGuiCol_Border), rounding, 0, border_size);
+     }
+ }
+@@ -3830,6 +3834,29 @@ void ImGui::RenderNavCursor(const ImRect& bb, ImGuiID id, ImGuiNavRenderCursorFl
+     float rounding = (flags & ImGuiNavRenderCursorFlags_NoRounding) ? 0.0f : g.Style.FrameRounding;
+     ImRect display_rect = bb;
+     display_rect.ClipWith(window->ClipRect);
++#ifdef ANTERAY_IMGUI_CUSTOMIZATION
++    const float thickness = 1.5f;
++    const ImU32 focus_col = GetColorU32(ImGuiCol_NavCursor);
++    const ImU32 focus_halo_col = GetColorU32(ImGuiCol_NavCursor, 0.22f);
++    if (flags & ImGuiNavRenderCursorFlags_Compact)
++    {
++        window->DrawList->AddRect(display_rect.Min, display_rect.Max, focus_col, rounding, 0, thickness);
++    }
++    else
++    {
++        const float distance = 2.0f;
++        display_rect.Expand(ImVec2(distance, distance));
++        bool fully_visible = window->ClipRect.Contains(display_rect);
++        if (!fully_visible)
++            window->DrawList->PushClipRect(display_rect.Min, display_rect.Max);
++        ImRect halo_rect = display_rect;
++        halo_rect.Expand(ImVec2(1.5f, 1.5f));
++        window->DrawList->AddRect(halo_rect.Min, halo_rect.Max, focus_halo_col, rounding + 1.0f, 0, 1.5f);
++        window->DrawList->AddRect(display_rect.Min, display_rect.Max, focus_col, rounding, 0, thickness);
++        if (!fully_visible)
++            window->DrawList->PopClipRect();
++    }
++#else
+     const float thickness = 2.0f;
+     if (flags & ImGuiNavRenderCursorFlags_Compact)
+     {
+@@ -3846,6 +3873,7 @@ void ImGui::RenderNavCursor(const ImRect& bb, ImGuiID id, ImGuiNavRenderCursorFl
+         if (!fully_visible)
+             window->DrawList->PopClipRect();
+     }
++#endif
+ }
+ 
+ void ImGui::RenderMouseCursor(ImVec2 base_pos, float base_scale, ImGuiMouseCursor mouse_cursor, ImU32 col_fill, ImU32 col_border, ImU32 col_shadow)
+@@ -18942,7 +18970,12 @@ static void ImGui::DockNodePreviewDockRender(ImGuiWindow* host_window, ImGuiDock
+             overlay_rect.Min.y += GetFrameHeight();
+         if (data->SplitDir != ImGuiDir_None || data->IsCenterAvailable)
+             for (int overlay_n = 0; overlay_n < overlay_draw_lists_count; overlay_n++)
++            {
+                 overlay_draw_lists[overlay_n]->AddRectFilled(overlay_rect.Min, overlay_rect.Max, overlay_col_main, host_window->WindowRounding, CalcRoundingFlagsForRectInRect(overlay_rect, host_window->Rect(), g.Style.DockingSeparatorSize));
++#ifdef ANTERAY_IMGUI_CUSTOMIZATION
++                overlay_draw_lists[overlay_n]->AddRect(overlay_rect.Min, overlay_rect.Max, overlay_col_drop_hovered, host_window->WindowRounding, 0, 1.5f);
++#endif
++            }
+     }
+ 
+     // Display tab shape/label preview unless we are splitting node (it generally makes the situation harder to read)
+diff --git a/imgui_widgets.cpp b/imgui_widgets.cpp
+index 8f3f53b..eed0bd8 100644
+--- a/imgui_widgets.cpp
++++ b/imgui_widgets.cpp
+@@ -1060,6 +1060,12 @@ bool ImGui::ScrollbarEx(const ImRect& bb_frame, ImGuiID id, ImGuiAxis axis, ImS6
+         grab_rect = ImRect(ImLerp(bb.Min.x, bb.Max.x, grab_v_norm), bb.Min.y, ImLerp(bb.Min.x, bb.Max.x, grab_v_norm) + grab_h_pixels, bb.Max.y);
+     else
+         grab_rect = ImRect(bb.Min.x, ImLerp(bb.Min.y, bb.Max.y, grab_v_norm), bb.Max.x, ImLerp(bb.Min.y, bb.Max.y, grab_v_norm) + grab_h_pixels);
++#ifdef ANTERAY_IMGUI_CUSTOMIZATION
++    if (axis == ImGuiAxis_X && grab_rect.GetHeight() > 4.0f)
++        grab_rect.Expand(ImVec2(0.0f, -1.0f));
++    else if (axis == ImGuiAxis_Y && grab_rect.GetWidth() > 4.0f)
++        grab_rect.Expand(ImVec2(-1.0f, 0.0f));
++#endif
+     window->DrawList->AddRectFilled(grab_rect.Min, grab_rect.Max, grab_col, style.ScrollbarRounding);
+ 
+     return held;
+@@ -1197,7 +1203,17 @@ bool ImGui::Checkbox(const char* label, bool* v)
+     if (is_visible)
+     {
+         RenderNavCursor(total_bb, id);
++#ifdef ANTERAY_IMGUI_CUSTOMIZATION
++        const bool is_checked_fill = (*v || mixed_value);
++        const ImU32 box_bg_col = is_checked_fill
++            ? GetColorU32(ImGuiCol_CheckMark, (held && hovered) ? 0.34f : hovered ? 0.28f : 0.20f)
++            : GetColorU32((held && hovered) ? ImGuiCol_FrameBgActive : hovered ? ImGuiCol_FrameBgHovered : ImGuiCol_FrameBg);
++        RenderFrame(check_bb.Min, check_bb.Max, box_bg_col, !is_checked_fill, style.FrameRounding);
++        if (is_checked_fill)
++            window->DrawList->AddRect(check_bb.Min, check_bb.Max, GetColorU32(ImGuiCol_CheckMark, 0.85f), style.FrameRounding, 0, ImMax(1.0f, style.FrameBorderSize));
++#else
+         RenderFrame(check_bb.Min, check_bb.Max, GetColorU32((held && hovered) ? ImGuiCol_FrameBgActive : hovered ? ImGuiCol_FrameBgHovered : ImGuiCol_FrameBg), true, style.FrameRounding);
++#endif
+         ImU32 check_col = GetColorU32(ImGuiCol_CheckMark);
+         if (mixed_value)
+         {
+@@ -1309,8 +1325,10 @@ bool ImGui::RadioButton(const char* label, bool active)
+ 
+     if (style.FrameBorderSize > 0.0f)
+     {
++#ifndef ANTERAY_IMGUI_CUSTOMIZATION
+         window->DrawList->AddCircle(center + ImVec2(1, 1), radius, GetColorU32(ImGuiCol_BorderShadow), num_segment, style.FrameBorderSize);
+-        window->DrawList->AddCircle(center, radius, GetColorU32(ImGuiCol_Border), num_segment, style.FrameBorderSize);
++#endif
++        window->DrawList->AddCircle(center, radius, GetColorU32(active ? ImGuiCol_CheckMark : ImGuiCol_Border), num_segment, style.FrameBorderSize);
+     }
+ 
+     ImVec2 label_pos = ImVec2(check_bb.Max.x + style.ItemInnerSpacing.x, check_bb.Min.y + style.FramePadding.y);
+@@ -10453,10 +10471,16 @@ void ImGui::TabItemLabelAndCloseButton(ImDrawList* draw_list, const ImRect& bb,
+ 
+     // In Style V2 we'll have full override of all colors per state (e.g. focused, selected)
+     // But right now if you want to alter text color of tabs this is what you need to do.
++#ifdef ANTERAY_IMGUI_CUSTOMIZATION
++    const float backup_alpha = g.Style.Alpha;
++    if (!is_contents_visible)
++        g.Style.Alpha *= 0.78f;
++#else
+ #if 0
+     const float backup_alpha = g.Style.Alpha;
+     if (!is_contents_visible)
+         g.Style.Alpha *= 0.7f;
++#endif
+ #endif
+ 
+     // Render text label (with clipping + alpha gradient) + unsaved marker
+@@ -10516,9 +10540,14 @@ void ImGui::TabItemLabelAndCloseButton(ImDrawList* draw_list, const ImRect& bb,
+     LogSetNextTextDecoration("/", "\\");
+     RenderTextEllipsis(draw_list, text_ellipsis_clip_bb.Min, text_ellipsis_clip_bb.Max, text_pixel_clip_bb.Max.x, ellipsis_max_x, label, NULL, &label_size);
+ 
++#ifdef ANTERAY_IMGUI_CUSTOMIZATION
++    if (!is_contents_visible)
++        g.Style.Alpha = backup_alpha;
++#else
+ #if 0
+     if (!is_contents_visible)
+         g.Style.Alpha = backup_alpha;
++#endif
+ #endif
+ 
+     if (out_just_closed)

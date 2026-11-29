@@ -19,6 +19,28 @@ FetchContent_Declare(
 FetchContent_GetProperties(imgui)
 if(NOT imgui_POPULATED)
     FetchContent_Populate(imgui)
+    set(_anteray_imgui_patch
+        "${CMAKE_CURRENT_SOURCE_DIR}/patches/imgui/v1.91.8-docking/0001-anteray-core-ui.patch")
+    if(EXISTS "${_anteray_imgui_patch}")
+        find_package(Git QUIET)
+        if(GIT_EXECUTABLE)
+            execute_process(
+                COMMAND "${GIT_EXECUTABLE}" -C "${imgui_SOURCE_DIR}" apply --check "${_anteray_imgui_patch}"
+                RESULT_VARIABLE _patch_can_apply
+                OUTPUT_QUIET
+                ERROR_QUIET
+            )
+            if(_patch_can_apply EQUAL 0)
+                execute_process(
+                    COMMAND "${GIT_EXECUTABLE}" -C "${imgui_SOURCE_DIR}" apply "${_anteray_imgui_patch}"
+                    RESULT_VARIABLE _patch_apply_rc
+                )
+                if(NOT _patch_apply_rc EQUAL 0)
+                    message(FATAL_ERROR "Failed to apply ANTERAY ImGui patch: ${_anteray_imgui_patch}")
+                endif()
+            endif()
+        endif()
+    endif()
     add_library(imgui_static STATIC
         ${imgui_SOURCE_DIR}/imgui.cpp
         ${imgui_SOURCE_DIR}/imgui_draw.cpp
@@ -30,13 +52,17 @@ if(NOT imgui_POPULATED)
     target_include_directories(imgui_static
         SYSTEM PUBLIC
             ${imgui_SOURCE_DIR}
+        PUBLIC
+            $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src>
     )
     if(MSVC)
         target_compile_options(imgui_static PRIVATE /w)
     else()
         target_compile_options(imgui_static PRIVATE -w)
     endif()
-    target_compile_definitions(imgui_static PUBLIC ImDrawIdx=unsigned\ int)
+    target_compile_definitions(imgui_static PUBLIC
+        "IMGUI_USER_CONFIG=\"anteray_imconfig.h\""
+    )
 endif()
 
 add_library(editor_lib STATIC
