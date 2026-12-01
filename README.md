@@ -6,7 +6,7 @@ Repository: [https://github.com/zesakain/anteray-engine](https://github.com/zesa
 License: [Apache 2.0](LICENSE)
 
 
-Discord: https://discord.gg/b2rhWTj5FE
+Discord: zesakain
 ---
 
 ## 1. Project Overview
