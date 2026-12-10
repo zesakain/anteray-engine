@@ -308,6 +308,10 @@ add_executable(anim_test unit/anim/anim_test.cpp)
 target_link_libraries(anim_test PRIVATE anteray::engine_anim)
 add_test(NAME anim_test COMMAND anim_test)
 
+add_executable(audio_test unit/audio/audio_test.cpp)
+target_link_libraries(audio_test PRIVATE anteray::engine_audio anteray::engine_framework)
+add_test(NAME audio_test COMMAND audio_test)
+
 # Script Unit Tests
 add_executable(script_test unit/script/script_test.cpp)
 target_link_libraries(script_test PRIVATE anteray::engine_script anteray::engine_world)
