@@ -7,6 +7,7 @@ find_package(SDL3 CONFIG REQUIRED)
 
 add_library(engine_audio STATIC
     src/audio_clip.cpp
+    src/audio_source.cpp
     src/audio_system.cpp
     src/null/null_audio_backend.cpp
     src/sdl3/sdl_audio_backend.cpp
