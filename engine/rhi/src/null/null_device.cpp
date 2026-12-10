@@ -93,7 +93,7 @@ Result<void> NullDevice::writeBuffer(BufferHandle handle, size_t offset, const v
         return Error{.code = ErrorCode::HandleResolutionFailed,
                      .message = "Invalid buffer handle in writeBuffer"};
     }
-    if (offset + size > slot->storage.size()) {
+    if (offset > slot->storage.size() || size > slot->storage.size() - offset) {
         return Error{.code = ErrorCode::OutOfBounds,
                      .message = "Buffer write exceeds allocated storage bounds"};
     }
@@ -114,7 +114,7 @@ Result<void> NullDevice::readBuffer(BufferHandle handle, size_t offset, void* ou
         return Error{.code = ErrorCode::HandleResolutionFailed,
                      .message = "Invalid buffer handle in readBuffer"};
     }
-    if (offset + size > slot->storage.size()) {
+    if (offset > slot->storage.size() || size > slot->storage.size() - offset) {
         return Error{.code = ErrorCode::OutOfBounds,
                      .message = "Buffer read exceeds allocated storage bounds"};
     }

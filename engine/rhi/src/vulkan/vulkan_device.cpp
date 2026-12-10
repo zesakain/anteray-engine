@@ -519,7 +519,7 @@ Result<void> VulkanDevice::writeBuffer(BufferHandle handle, size_t offset, const
                      .message = "Invalid buffer handle in writeBuffer"};
     }
     const auto& slot = buffers_[handle.index()];
-    if (offset + size > slot.sizeInBytes) {
+    if (offset > slot.sizeInBytes || size > slot.sizeInBytes - offset) {
         return Error{.code = ErrorCode::OutOfBounds,
                      .message = "Buffer write exceeds allocated storage bounds"};
     }
@@ -544,7 +544,7 @@ Result<void> VulkanDevice::readBuffer(BufferHandle handle, size_t offset, void* 
                      .message = "Invalid buffer handle in readBuffer"};
     }
     const auto& slot = buffers_[handle.index()];
-    if (offset + size > slot.sizeInBytes) {
+    if (offset > slot.sizeInBytes || size > slot.sizeInBytes - offset) {
         return Error{.code = ErrorCode::OutOfBounds,
                      .message = "Buffer read exceeds allocated storage bounds"};
     }
