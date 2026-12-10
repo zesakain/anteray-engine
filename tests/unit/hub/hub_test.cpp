@@ -391,13 +391,20 @@ void testEngineDiscoveryLaunchArgsAndSamples() {
     const auto repoRoot = EngineLauncher::findRepositoryRoot(std::filesystem::current_path());
     if (!repoRoot.empty()) {
         const auto samples = SampleCatalog::discoverSamples(repoRoot);
-        TEST_CHECK(samples.size() == 5U);
+        TEST_CHECK(samples.size() == 6U);
         TEST_CHECK(samples[0].name == "CharacterController TPP Test");
         TEST_CHECK(samples[0].canOpenInEditor);
+        TEST_CHECK(!samples[0].downloadable);
         TEST_CHECK(samples[1].name == "Sponza");
+        TEST_CHECK(samples[1].downloadable);
         TEST_CHECK(samples[2].name == "DamagedHelmet");
+        TEST_CHECK(samples[2].downloadable);
         TEST_CHECK(samples[3].name == "Bistro");
+        TEST_CHECK(samples[3].downloadable);
         TEST_CHECK(samples[4].name == "MaterialLab");
+        TEST_CHECK(!samples[4].downloadable);
+        TEST_CHECK(samples[5].name == "FlightHelmet");
+        TEST_CHECK(samples[5].downloadable);
 
         // Regression check: when build/editor/bin/anteray exists, Hub must prefer it over
         // non-editor build/release/bin/anteray.
