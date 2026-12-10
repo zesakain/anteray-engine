@@ -914,9 +914,17 @@ static int testBufferReadAndTextureCopy() {
     TEST_CHECK(device->readBuffer(buf, 0, readBytes, sizeof(readBytes)).hasValue());
     TEST_CHECK(std::memcmp(writeBytes, readBytes, sizeof(writeBytes)) == 0);
 
-    // Negative tests for readBuffer
+    // Negative tests for readBuffer / writeBuffer (including size_t addition overflow)
     TEST_CHECK(!device->readBuffer(buf, 0, nullptr, 4).hasValue());
     TEST_CHECK(!device->readBuffer(buf, 250, readBytes, 10).hasValue());
+    const size_t overflowOffset = ~size_t{0} - 3U;
+    auto overflowWriteRes =
+        device->writeBuffer(buf, overflowOffset, writeBytes, sizeof(writeBytes));
+    TEST_CHECK(!overflowWriteRes.hasValue());
+    TEST_CHECK(overflowWriteRes.error().code == eng::ErrorCode::OutOfBounds);
+    auto overflowReadRes = device->readBuffer(buf, overflowOffset, readBytes, sizeof(readBytes));
+    TEST_CHECK(!overflowReadRes.hasValue());
+    TEST_CHECK(overflowReadRes.error().code == eng::ErrorCode::OutOfBounds);
 
     TextureDesc tDesc{
         .type = TextureType::Texture2D,
