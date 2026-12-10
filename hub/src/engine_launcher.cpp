@@ -48,11 +48,20 @@ std::filesystem::path EngineLauncher::findRepositoryRoot(const std::filesystem::
         return {};
     }
 
+    std::filesystem::path packagedFallback;
     for (int depth = 0; depth < 8 && !cur.empty(); ++depth) {
         if (std::filesystem::exists(cur / "CMakeLists.txt", ec) &&
             std::filesystem::is_directory(cur / "engine", ec) &&
             std::filesystem::is_directory(cur / "assets", ec)) {
             return cur;
+        }
+        if (packagedFallback.empty()) {
+            if (std::filesystem::is_directory(cur / "assets" / "benchmark-scenes", ec)) {
+                packagedFallback = cur;
+            } else if (std::filesystem::is_directory(
+                           cur / "share" / "anteray" / "assets" / "benchmark-scenes", ec)) {
+                packagedFallback = cur / "share" / "anteray";
+            }
         }
         const auto parent = cur.parent_path();
         if (parent == cur) {
@@ -60,7 +69,7 @@ std::filesystem::path EngineLauncher::findRepositoryRoot(const std::filesystem::
         }
         cur = parent;
     }
-    return {};
+    return packagedFallback;
 }
 
 EngineInstallation EngineLauncher::discover(const std::filesystem::path& hubExecutablePath,

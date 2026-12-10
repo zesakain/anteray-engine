@@ -4,6 +4,7 @@
 #include "hub_app.h"
 
 #include "core/log.h"
+#include "platform/host_os.h"
 #include "render/image.h"
 #include "rhi/command_list.h"
 #include "rhi/rhi_device.h"
@@ -11,13 +12,57 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <imgui.h>
 #include <system_error>
 
 namespace eng::hub {
 
 namespace {
+
+constexpr ImVec4 kAccentBlue{0.20F, 0.54F, 0.96F, 1.00F};
+constexpr ImVec4 kAccentCyan{0.28F, 0.78F, 0.98F, 1.00F};
+constexpr ImVec4 kStatusGreen{0.22F, 0.82F, 0.48F, 1.00F};
+constexpr ImVec4 kStatusAmber{0.96F, 0.70F, 0.22F, 1.00F};
+constexpr ImVec4 kStatusRed{0.94F, 0.34F, 0.36F, 1.00F};
+
+std::string formatTimestamp(int64_t unixSeconds) {
+    if (unixSeconds <= 0) {
+        return "Never";
+    }
+    const std::time_t t = static_cast<std::time_t>(unixSeconds);
+    std::tm tmBuf{};
+#if defined(_WIN32)
+    localtime_s(&tmBuf, &t);
+#else
+    localtime_r(&t, &tmBuf);
+#endif
+    char out[32]{};
+    if (std::strftime(out, sizeof(out), "%Y-%m-%d %H:%M", &tmBuf) == 0) {
+        return std::to_string(unixSeconds);
+    }
+    return std::string(out);
+}
+
+bool secondaryButton(const char* label, const ImVec2& size = ImVec2(0.0F, 0.0F)) {
+    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.15F, 0.19F, 0.27F, 1.00F));
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.21F, 0.26F, 0.36F, 1.00F));
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.12F, 0.15F, 0.22F, 1.00F));
+    const bool clicked = ImGui::Button(label, size);
+    ImGui::PopStyleColor(3);
+    return clicked;
+}
+
+bool dangerSubtleButton(const char* label, const ImVec2& size = ImVec2(0.0F, 0.0F)) {
+    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.22F, 0.13F, 0.15F, 1.00F));
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.35F, 0.17F, 0.20F, 1.00F));
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.28F, 0.12F, 0.15F, 1.00F));
+    const bool clicked = ImGui::Button(label, size);
+    ImGui::PopStyleColor(3);
+    return clicked;
+}
 
 void copyStringToBuf(std::string_view src, char* dst, size_t dstSize) {
     if (dst == nullptr || dstSize == 0) {
@@ -164,6 +209,10 @@ void HubApp::shutdown() {
         return;
     }
 
+    if (benchmarkWorker_.joinable()) {
+        benchmarkWorker_.join();
+    }
+
     if (device_ != nullptr) {
         device_->waitIdle();
     }
@@ -187,28 +236,42 @@ void HubApp::shutdown() {
 void HubApp::applyTheme() {
     ImGuiStyle& style = ImGui::GetStyle();
     style.WindowRounding = 0.0F;
-    style.ChildRounding = 6.0F;
-    style.FrameRounding = 4.0F;
-    style.GrabRounding = 4.0F;
-    style.WindowPadding = ImVec2(16.0F, 16.0F);
-    style.FramePadding = ImVec2(10.0F, 6.0F);
-    style.ItemSpacing = ImVec2(10.0F, 8.0F);
+    style.ChildRounding = 10.0F;
+    style.FrameRounding = 6.0F;
+    style.PopupRounding = 8.0F;
+    style.ScrollbarRounding = 6.0F;
+    style.GrabRounding = 6.0F;
+    style.TabRounding = 6.0F;
+    style.WindowBorderSize = 0.0F;
+    style.ChildBorderSize = 1.0F;
+    style.FrameBorderSize = 0.0F;
+    style.WindowPadding = ImVec2(18.0F, 18.0F);
+    style.FramePadding = ImVec2(12.0F, 7.0F);
+    style.ItemSpacing = ImVec2(10.0F, 9.0F);
+    style.ScrollbarSize = 10.0F;
 
     ImVec4* c = style.Colors;
-    c[ImGuiCol_WindowBg] = ImVec4(0.09F, 0.10F, 0.13F, 1.00F);
-    c[ImGuiCol_ChildBg] = ImVec4(0.12F, 0.14F, 0.18F, 1.00F);
-    c[ImGuiCol_Border] = ImVec4(0.22F, 0.25F, 0.31F, 1.00F);
-    c[ImGuiCol_FrameBg] = ImVec4(0.16F, 0.18F, 0.23F, 1.00F);
-    c[ImGuiCol_FrameBgHovered] = ImVec4(0.21F, 0.24F, 0.30F, 1.00F);
-    c[ImGuiCol_FrameBgActive] = ImVec4(0.24F, 0.28F, 0.35F, 1.00F);
-    c[ImGuiCol_Button] = ImVec4(0.16F, 0.42F, 0.68F, 1.00F);
-    c[ImGuiCol_ButtonHovered] = ImVec4(0.22F, 0.52F, 0.82F, 1.00F);
-    c[ImGuiCol_ButtonActive] = ImVec4(0.14F, 0.36F, 0.60F, 1.00F);
-    c[ImGuiCol_Header] = ImVec4(0.18F, 0.36F, 0.56F, 0.85F);
-    c[ImGuiCol_HeaderHovered] = ImVec4(0.22F, 0.44F, 0.68F, 0.90F);
-    c[ImGuiCol_HeaderActive] = ImVec4(0.18F, 0.40F, 0.64F, 1.00F);
-    c[ImGuiCol_Text] = ImVec4(0.92F, 0.94F, 0.97F, 1.00F);
-    c[ImGuiCol_TextDisabled] = ImVec4(0.55F, 0.59F, 0.66F, 1.00F);
+    c[ImGuiCol_WindowBg] = ImVec4(0.055F, 0.070F, 0.098F, 1.00F);
+    c[ImGuiCol_ChildBg] = ImVec4(0.082F, 0.102F, 0.145F, 1.00F);
+    c[ImGuiCol_PopupBg] = ImVec4(0.086F, 0.106F, 0.150F, 0.98F);
+    c[ImGuiCol_Border] = ImVec4(0.165F, 0.205F, 0.290F, 0.85F);
+    c[ImGuiCol_Separator] = ImVec4(0.165F, 0.205F, 0.290F, 0.70F);
+    c[ImGuiCol_FrameBg] = ImVec4(0.110F, 0.137F, 0.192F, 1.00F);
+    c[ImGuiCol_FrameBgHovered] = ImVec4(0.145F, 0.180F, 0.250F, 1.00F);
+    c[ImGuiCol_FrameBgActive] = ImVec4(0.175F, 0.215F, 0.300F, 1.00F);
+    c[ImGuiCol_Button] = ImVec4(0.165F, 0.450F, 0.840F, 1.00F);
+    c[ImGuiCol_ButtonHovered] = ImVec4(0.215F, 0.530F, 0.940F, 1.00F);
+    c[ImGuiCol_ButtonActive] = ImVec4(0.130F, 0.370F, 0.720F, 1.00F);
+    c[ImGuiCol_Header] = ImVec4(0.155F, 0.380F, 0.680F, 0.85F);
+    c[ImGuiCol_HeaderHovered] = ImVec4(0.195F, 0.455F, 0.800F, 0.90F);
+    c[ImGuiCol_HeaderActive] = ImVec4(0.155F, 0.400F, 0.720F, 1.00F);
+    c[ImGuiCol_PlotHistogram] = kAccentCyan;
+    c[ImGuiCol_ScrollbarBg] = ImVec4(0.060F, 0.075F, 0.105F, 0.60F);
+    c[ImGuiCol_ScrollbarGrab] = ImVec4(0.200F, 0.250F, 0.340F, 0.85F);
+    c[ImGuiCol_ScrollbarGrabHovered] = ImVec4(0.270F, 0.335F, 0.450F, 1.00F);
+    c[ImGuiCol_ScrollbarGrabActive] = kAccentBlue;
+    c[ImGuiCol_Text] = ImVec4(0.93F, 0.95F, 0.98F, 1.00F);
+    c[ImGuiCol_TextDisabled] = ImVec4(0.55F, 0.61F, 0.71F, 1.00F);
 }
 
 void HubApp::rescanEnvironment() {
@@ -291,6 +354,8 @@ void HubApp::drawUi() {
 
     ImGui::Begin("AnterayHubRoot", nullptr, kRootFlags);
 
+    pollBenchmarkSetup();
+
     ImGui::BeginChild("HubSidebar", ImVec2(220.0F, 0.0F), true);
     drawSidebar();
     ImGui::EndChild();
@@ -337,48 +402,71 @@ void HubApp::endFrame(rhi::RhiCommandList& cmdList) {
 
 void HubApp::drawSidebar() {
     if (logoTextureId_ != 0) {
-        const float logoSize = 72.0F;
-        ImGui::SetCursorPosX((ImGui::GetContentRegionAvail().x - logoSize) * 0.5F +
-                             ImGui::GetCursorPosX());
-        ImGui::Image(static_cast<ImTextureID>(logoTextureId_), ImVec2(logoSize, logoSize));
+        const float boxSize = 84.0F;
+        const float imgSize = 68.0F;
+        const float offsetX = (ImGui::GetContentRegionAvail().x - boxSize) * 0.5F;
+        if (offsetX > 0.0F) {
+            ImGui::SetCursorPosX(ImGui::GetCursorPosX() + offsetX);
+        }
+        ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.025F, 0.032F, 0.050F, 1.00F));
+        ImGui::BeginChild("LogoFrame", ImVec2(boxSize, boxSize), ImGuiChildFlags_Borders);
+        ImGui::SetCursorPos(ImVec2((boxSize - imgSize) * 0.5F, (boxSize - imgSize) * 0.5F));
+        ImGui::Image(static_cast<ImTextureID>(logoTextureId_), ImVec2(imgSize, imgSize));
+        ImGui::EndChild();
+        ImGui::PopStyleColor();
+        ImGui::Spacing();
     }
 
-    ImGui::TextColored(ImVec4(0.32F, 0.78F, 0.98F, 1.0F), "ANTERAY HUB");
-    ImGui::TextDisabled("Project Management MVP v%s", kCurrentEngineVersion.data());
+    ImGui::TextColored(kAccentCyan, "ANTERAY HUB");
+    ImGui::TextDisabled("Engine v%s", kCurrentEngineVersion.data());
+    ImGui::Spacing();
     ImGui::Separator();
     ImGui::Spacing();
 
     auto navButton = [&](const char* label, HubTab tab) {
         const bool selected = (activeTab_ == tab);
         if (selected) {
-            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.20F, 0.48F, 0.78F, 1.0F));
+            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.165F, 0.450F, 0.840F, 0.95F));
+            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.215F, 0.530F, 0.940F, 1.00F));
         } else {
-            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.14F, 0.16F, 0.21F, 1.0F));
+            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.105F, 0.130F, 0.185F, 1.00F));
+            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.150F, 0.185F, 0.260F, 1.00F));
         }
-        if (ImGui::Button(label, ImVec2(-1.0F, 36.0F))) {
+        ImGui::PushStyleVar(ImGuiStyleVar_ButtonTextAlign, ImVec2(0.08F, 0.50F));
+        if (ImGui::Button(label, ImVec2(-1.0F, 38.0F))) {
             activeTab_ = tab;
         }
-        ImGui::PopStyleColor();
+        ImGui::PopStyleVar();
+        ImGui::PopStyleColor(2);
     };
 
-    navButton("Home", HubTab::Home);
-    navButton("Projects", HubTab::Projects);
-    navButton("Templates", HubTab::Templates);
-    navButton("Samples", HubTab::Samples);
-    navButton("Settings", HubTab::Settings);
+    navButton("  Home", HubTab::Home);
+    navButton("  Projects", HubTab::Projects);
+    navButton("  Templates", HubTab::Templates);
+    navButton("  Samples", HubTab::Samples);
+    navButton("  Settings", HubTab::Settings);
 
-    ImGui::Spacing();
-    ImGui::Separator();
-    ImGui::Spacing();
-    ImGui::TextDisabled("Engine Status");
-    if (engineInfo_.available) {
-        ImGui::TextColored(ImVec4(0.30F, 0.85F, 0.48F, 1.0F), "Editor Ready (%s)",
-                           engineInfo_.buildFlavor.c_str());
-        ImGui::TextWrapped("%s", engineInfo_.executablePath.filename().string().c_str());
+    const float footerHeight = 76.0F;
+    const float remaining = ImGui::GetContentRegionAvail().y - footerHeight;
+    if (remaining > 12.0F) {
+        ImGui::Dummy(ImVec2(0.0F, remaining));
     } else {
-        ImGui::TextColored(ImVec4(0.95F, 0.65F, 0.25F, 1.0F), "Editor Unavailable");
-        ImGui::TextDisabled("Check Settings tab");
+        ImGui::Spacing();
     }
+
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.065F, 0.082F, 0.118F, 1.00F));
+    ImGui::BeginChild("EngineStatusBox", ImVec2(-1.0F, 0.0F),
+                      ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY);
+    ImGui::TextDisabled("ENGINE STATUS");
+    if (engineInfo_.available) {
+        ImGui::TextColored(kStatusGreen, "Ready (%s)", engineInfo_.buildFlavor.c_str());
+        ImGui::TextDisabled("%s", engineInfo_.executablePath.filename().string().c_str());
+    } else {
+        ImGui::TextColored(kStatusAmber, "Editor Unavailable");
+        ImGui::TextDisabled("Configure in Settings");
+    }
+    ImGui::EndChild();
+    ImGui::PopStyleColor();
 }
 
 void HubApp::drawStatusBanner() {
@@ -386,33 +474,39 @@ void HubApp::drawStatusBanner() {
         return;
     }
     const ImVec4 bg =
-        statusIsError_ ? ImVec4(0.45F, 0.14F, 0.14F, 1.0F) : ImVec4(0.12F, 0.34F, 0.24F, 1.0F);
+        statusIsError_ ? ImVec4(0.32F, 0.10F, 0.12F, 0.95F) : ImVec4(0.09F, 0.25F, 0.18F, 0.95F);
+    const ImVec4 border = statusIsError_ ? kStatusRed : kStatusGreen;
     ImGui::PushStyleColor(ImGuiCol_ChildBg, bg);
-    ImGui::BeginChild("StatusBanner", ImVec2(0.0F, 44.0F), true);
-    ImGui::TextWrapped("%s", statusMessage_.c_str());
-    ImGui::SameLine(ImGui::GetContentRegionAvail().x - 60.0F);
-    if (ImGui::SmallButton("Dismiss")) {
+    ImGui::PushStyleColor(ImGuiCol_Border, border);
+    ImGui::BeginChild("StatusBanner", ImVec2(0.0F, 0.0F),
+                      ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY);
+    const float availW = ImGui::GetContentRegionAvail().x;
+    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + std::max(120.0F, availW - 92.0F));
+    ImGui::TextUnformatted(statusMessage_.c_str());
+    ImGui::PopTextWrapPos();
+    ImGui::SameLine(std::max(120.0F, availW - 76.0F));
+    if (secondaryButton("Dismiss", ImVec2(76.0F, 0.0F))) {
         statusMessage_.clear();
     }
     ImGui::EndChild();
-    ImGui::PopStyleColor();
+    ImGui::PopStyleColor(2);
     ImGui::Spacing();
 }
 
 void HubApp::drawHomeTab() {
-    ImGui::Text("Welcome to ANTERAY Hub");
-    ImGui::TextDisabled("Create, validate, and launch ANTERAY ENGINE projects.");
+    ImGui::TextColored(kAccentCyan, "Welcome to ANTERAY Hub");
+    ImGui::TextDisabled("Create, validate, and launch ANTERAY ENGINE projects and benchmarks.");
     ImGui::Spacing();
 
     if (ImGui::Button("Create New Project", ImVec2(190.0F, 38.0F))) {
         activeTab_ = HubTab::Templates;
     }
     ImGui::SameLine();
-    if (ImGui::Button("Open Existing Project", ImVec2(190.0F, 38.0F))) {
+    if (secondaryButton("Open Existing Project", ImVec2(190.0F, 38.0F))) {
         activeTab_ = HubTab::Projects;
     }
     ImGui::SameLine();
-    if (ImGui::Button("Browse Samples", ImVec2(170.0F, 38.0F))) {
+    if (secondaryButton("Browse Samples", ImVec2(170.0F, 38.0F))) {
         activeTab_ = HubTab::Samples;
     }
 
@@ -421,8 +515,10 @@ void HubApp::drawHomeTab() {
     ImGui::Spacing();
 
     ImGui::Text("Recent Projects (%zu)", recents_.entries().size());
+    ImGui::Spacing();
     if (recents_.entries().empty()) {
-        ImGui::BeginChild("EmptyRecents", ImVec2(0.0F, 120.0F), true);
+        ImGui::BeginChild("EmptyRecents", ImVec2(0.0F, 0.0F),
+                          ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY);
         ImGui::TextDisabled("No recent projects yet.");
         ImGui::TextWrapped("Create a new project from the Templates tab or open an existing "
                            "project directory in the Projects tab.");
@@ -434,48 +530,56 @@ void HubApp::drawHomeTab() {
     for (size_t i = 0; i < maxHome; ++i) {
         const auto& entry = recents_.entries()[i];
         ImGui::PushID(static_cast<int>(i));
-        ImGui::BeginChild("HomeRecentCard", ImVec2(0.0F, 82.0F), true);
+        ImGui::BeginChild("HomeRecentCard", ImVec2(0.0F, 0.0F),
+                          ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY);
         ImGui::Text("%s", entry.projectName.empty() ? "(Unnamed)" : entry.projectName.c_str());
         ImGui::SameLine();
         if (!entry.existsOnDisk) {
-            ImGui::TextColored(ImVec4(0.95F, 0.35F, 0.35F, 1.0F), "[Missing]");
+            ImGui::TextColored(kStatusRed, "Missing");
         } else {
-            ImGui::TextColored(ImVec4(0.35F, 0.85F, 0.55F, 1.0F), "[Available]");
+            ImGui::TextColored(kStatusGreen, "Available");
         }
-        ImGui::TextDisabled("%s | Engine %s", entry.projectDirectory.string().c_str(),
+        ImGui::TextDisabled("%s  |  Engine %s", entry.projectDirectory.string().c_str(),
                             entry.engineVersion.empty() ? "unspecified"
                                                         : entry.engineVersion.c_str());
-
-        if (ImGui::SmallButton("Validate")) {
-            activeReport_ = validateProjectDirectory(entry.projectDirectory);
-            activeTab_ = HubTab::Projects;
-        }
-        ImGui::SameLine();
+        ImGui::Spacing();
         ImGui::BeginDisabled(!entry.existsOnDisk || !engineInfo_.available);
         if (ImGui::SmallButton("Open in Editor")) {
             openProjectDirectory(entry.projectDirectory, true);
         }
         ImGui::EndDisabled();
+        ImGui::SameLine();
+        if (secondaryButton("Validate")) {
+            activeReport_ = validateProjectDirectory(entry.projectDirectory);
+            activeTab_ = HubTab::Projects;
+        }
         ImGui::EndChild();
         ImGui::PopID();
     }
 }
 
 void HubApp::drawProjectsTab() {
-    ImGui::Text("Projects");
+    ImGui::TextColored(kAccentCyan, "Projects");
+    ImGui::TextDisabled("Validate existing project directories or launch recent workspaces.");
+    ImGui::Spacing();
     ImGui::Separator();
     ImGui::Spacing();
 
     ImGui::Text("Open Existing Project Directory");
-    ImGui::SetNextItemWidth(-220.0F);
+    const float btnValidateW = 132.0F;
+    const float btnOpenW = 112.0F;
+    const float spacing = ImGui::GetStyle().ItemSpacing.x;
+    const float inputW = std::max(160.0F, ImGui::GetContentRegionAvail().x - btnValidateW -
+                                              btnOpenW - spacing * 2.0F);
+    ImGui::SetNextItemWidth(inputW);
     ImGui::InputText("##OpenProjectDir", openProjectPathBuf_.data(), openProjectPathBuf_.size());
     ImGui::SameLine();
-    if (ImGui::Button("Validate & Add", ImVec2(120.0F, 0.0F))) {
+    if (secondaryButton("Validate & Add", ImVec2(btnValidateW, 0.0F))) {
         openProjectDirectory(openProjectPathBuf_.data(), false);
     }
     ImGui::SameLine();
     ImGui::BeginDisabled(!engineInfo_.available);
-    if (ImGui::Button("Open Editor", ImVec2(90.0F, 0.0F))) {
+    if (ImGui::Button("Open Editor", ImVec2(btnOpenW, 0.0F))) {
         openProjectDirectory(openProjectPathBuf_.data(), true);
     }
     ImGui::EndDisabled();
@@ -484,7 +588,8 @@ void HubApp::drawProjectsTab() {
     ImGui::Separator();
     ImGui::Spacing();
 
-    ImGui::Text("Recent Projects");
+    ImGui::Text("Recent Projects (%zu)", recents_.entries().size());
+    ImGui::Spacing();
     std::filesystem::path toRemove{};
     if (recents_.entries().empty()) {
         ImGui::TextDisabled("No recent projects recorded.");
@@ -492,31 +597,33 @@ void HubApp::drawProjectsTab() {
         for (size_t i = 0; i < recents_.entries().size(); ++i) {
             const auto& entry = recents_.entries()[i];
             ImGui::PushID(static_cast<int>(i));
-            ImGui::BeginChild("ProjectRow", ImVec2(0.0F, 88.0F), true);
+            ImGui::BeginChild("ProjectRow", ImVec2(0.0F, 0.0F),
+                              ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY);
             ImGui::Text("%s", entry.projectName.c_str());
             ImGui::SameLine();
             if (!entry.existsOnDisk) {
-                ImGui::TextColored(ImVec4(0.95F, 0.35F, 0.35F, 1.0F), "[Missing on disk]");
+                ImGui::TextColored(kStatusRed, "Missing on disk");
             } else {
-                ImGui::TextColored(ImVec4(0.35F, 0.85F, 0.55F, 1.0F), "[Found]");
+                ImGui::TextColored(kStatusGreen, "Available");
             }
-            ImGui::TextDisabled("Location: %s", entry.projectDirectory.string().c_str());
-            ImGui::TextDisabled("Engine: %s | Last Opened: %lld",
+            ImGui::TextDisabled("%s", entry.projectDirectory.string().c_str());
+            ImGui::TextDisabled("Engine %s  |  Opened %s",
                                 entry.engineVersion.empty() ? "unspecified"
                                                             : entry.engineVersion.c_str(),
-                                static_cast<long long>(entry.lastOpenedTimestamp));
+                                formatTimestamp(entry.lastOpenedTimestamp).c_str());
+            ImGui::Spacing();
 
-            if (ImGui::SmallButton("Validate")) {
-                activeReport_ = validateProjectDirectory(entry.projectDirectory);
-            }
-            ImGui::SameLine();
             ImGui::BeginDisabled(!entry.existsOnDisk || !engineInfo_.available);
             if (ImGui::SmallButton("Open in Editor")) {
                 openProjectDirectory(entry.projectDirectory, true);
             }
             ImGui::EndDisabled();
             ImGui::SameLine();
-            if (ImGui::SmallButton("Remove from Recents")) {
+            if (secondaryButton("Validate")) {
+                activeReport_ = validateProjectDirectory(entry.projectDirectory);
+            }
+            ImGui::SameLine();
+            if (dangerSubtleButton("Remove")) {
                 toRemove = entry.projectDirectory;
             }
             ImGui::EndChild();
@@ -538,26 +645,27 @@ void HubApp::drawProjectsTab() {
 }
 
 void HubApp::drawValidationReport(const ProjectValidationReport& report) {
-    ImGui::BeginChild("ValidationReport", ImVec2(0.0F, 190.0F), true);
+    ImGui::BeginChild("ValidationReport", ImVec2(0.0F, 0.0F),
+                      ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY);
     ImGui::Text("Validation Report: %s", report.projectDirectory.string().c_str());
     ImGui::SameLine();
     if (report.status == ProjectValidationStatus::Valid) {
-        ImGui::TextColored(ImVec4(0.30F, 0.85F, 0.48F, 1.0F), "[VALID]");
+        ImGui::TextColored(kStatusGreen, "[VALID]");
     } else if (report.status == ProjectValidationStatus::ValidWithWarnings) {
-        ImGui::TextColored(ImVec4(0.95F, 0.72F, 0.25F, 1.0F), "[VALID WITH WARNINGS]");
+        ImGui::TextColored(kStatusAmber, "[VALID WITH WARNINGS]");
     } else {
-        ImGui::TextColored(ImVec4(0.95F, 0.35F, 0.35F, 1.0F), "[INVALID]");
+        ImGui::TextColored(kStatusRed, "[INVALID]");
     }
     ImGui::Separator();
+    ImGui::Spacing();
 
     if (report.issues.empty()) {
-        ImGui::TextColored(ImVec4(0.30F, 0.85F, 0.48F, 1.0F),
+        ImGui::TextColored(kStatusGreen,
                            "All manifest, directory, and startup scene checks passed.");
     } else {
         for (const auto& issue : report.issues) {
-            const ImVec4 col = (issue.severity == ValidationIssueSeverity::Error)
-                                   ? ImVec4(0.95F, 0.35F, 0.35F, 1.0F)
-                                   : ImVec4(0.95F, 0.75F, 0.25F, 1.0F);
+            const ImVec4 col =
+                (issue.severity == ValidationIssueSeverity::Error) ? kStatusRed : kStatusAmber;
             ImGui::TextColored(col, "[%s] %s", issue.code.c_str(), issue.message.c_str());
         }
     }
@@ -565,7 +673,9 @@ void HubApp::drawValidationReport(const ProjectValidationReport& report) {
 }
 
 void HubApp::drawTemplatesTab() {
-    ImGui::Text("Create New Project from Template");
+    ImGui::TextColored(kAccentCyan, "Create New Project from Template");
+    ImGui::TextDisabled("Select a starter template and configure your new workspace.");
+    ImGui::Spacing();
     ImGui::Separator();
     ImGui::Spacing();
 
@@ -574,32 +684,33 @@ void HubApp::drawTemplatesTab() {
         selectedTemplateIndex_ = 0;
     }
 
-    ImGui::BeginChild("TemplateList", ImVec2(280.0F, 280.0F), true);
+    ImGui::BeginChild("TemplateList", ImVec2(270.0F, 260.0F), ImGuiChildFlags_Borders);
     for (size_t i = 0; i < templates.size(); ++i) {
         const auto& tmpl = templates[i];
         const bool selected = (i == selectedTemplateIndex_);
-        if (ImGui::Selectable(tmpl.name.c_str(), selected)) {
+        std::string label = tmpl.name + "  (" + tmpl.category + ")";
+        if (ImGui::Selectable(label.c_str(), selected, 0, ImVec2(0.0F, 28.0F))) {
             selectedTemplateIndex_ = i;
         }
-        ImGui::TextDisabled("  %s", tmpl.category.c_str());
     }
     ImGui::EndChild();
 
     ImGui::SameLine();
 
     const auto& activeTmpl = templates[selectedTemplateIndex_];
-    ImGui::BeginChild("TemplateDetails", ImVec2(0.0F, 280.0F), true);
-    ImGui::TextColored(ImVec4(0.32F, 0.78F, 0.98F, 1.0F), "%s", activeTmpl.name.c_str());
+    ImGui::BeginChild("TemplateDetails", ImVec2(0.0F, 260.0F), ImGuiChildFlags_Borders);
+    ImGui::TextColored(kAccentCyan, "%s", activeTmpl.name.c_str());
     ImGui::TextWrapped("%s", activeTmpl.description.c_str());
     ImGui::Spacing();
-    ImGui::Text("Startup Scene: %s", activeTmpl.defaultStartupScene.empty()
-                                         ? "(None — opens empty scene)"
-                                         : activeTmpl.defaultStartupScene.c_str());
+    ImGui::TextDisabled("Startup Scene: %s", activeTmpl.defaultStartupScene.empty()
+                                                 ? "(None - opens empty scene)"
+                                                 : activeTmpl.defaultStartupScene.c_str());
     ImGui::Spacing();
     ImGui::Text("Verified Capabilities:");
     for (const auto& cap : activeTmpl.capabilities) {
         ImGui::BulletText("%s", cap.c_str());
     }
+    ImGui::Spacing();
     ImGui::Text("Requirements:");
     for (const auto& req : activeTmpl.requirements) {
         ImGui::BulletText("%s", req.c_str());
@@ -607,9 +718,13 @@ void HubApp::drawTemplatesTab() {
     ImGui::EndChild();
 
     ImGui::Spacing();
-    ImGui::BeginChild("CreateProjectForm", ImVec2(0.0F, 0.0F), true);
+    ImGui::BeginChild("CreateProjectForm", ImVec2(0.0F, 0.0F),
+                      ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY);
     ImGui::Text("Project Configuration");
+    ImGui::Spacing();
+    ImGui::SetNextItemWidth(-160.0F);
     ImGui::InputText("Project Name", createProjectNameBuf_.data(), createProjectNameBuf_.size());
+    ImGui::SetNextItemWidth(-160.0F);
     ImGui::InputText("Parent Directory", createParentDirBuf_.data(), createParentDirBuf_.size());
 
     const auto nameCheck = validateProjectName(createProjectNameBuf_.data());
@@ -620,17 +735,16 @@ void HubApp::drawTemplatesTab() {
 
     ImGui::TextDisabled("Target Location: %s", previewTarget.string().c_str());
     if (!nameCheck.hasValue()) {
-        ImGui::TextColored(ImVec4(0.95F, 0.35F, 0.35F, 1.0F), "Invalid name: %s",
+        ImGui::TextColored(kStatusRed, "Invalid name: %s",
                            std::string(nameCheck.error().message).c_str());
     } else if (targetExists) {
-        ImGui::TextColored(ImVec4(0.95F, 0.35F, 0.35F, 1.0F),
-                           "Target directory already exists (will not overwrite).");
+        ImGui::TextColored(kStatusRed, "Target directory already exists (will not overwrite).");
     }
 
     const bool canCreate = nameCheck.hasValue() && !targetExists;
     ImGui::Spacing();
     ImGui::BeginDisabled(!canCreate);
-    if (ImGui::Button("Create Project", ImVec2(160.0F, 36.0F))) {
+    if (secondaryButton("Create Project", ImVec2(160.0F, 36.0F))) {
         std::filesystem::create_directories(createParentDirBuf_.data(), ec);
         ProjectCreateRequest req{
             .projectName = createProjectNameBuf_.data(),
@@ -671,38 +785,85 @@ void HubApp::drawTemplatesTab() {
 }
 
 void HubApp::drawSamplesTab() {
-    ImGui::Text("Benchmark & Sample Library");
-    ImGui::TextDisabled(
-        "Cataloged from repository assets without duplicating large datasets into projects.");
+    const std::filesystem::path setupScript =
+        engineInfo_.repositoryRoot / "tools" / "setup_benchmark_scenes.py";
+    std::error_code ec;
+    const bool hasSetupScript =
+        !engineInfo_.repositoryRoot.empty() && std::filesystem::is_regular_file(setupScript, ec);
+    const bool isBusy = benchmarkSetupRunning_.load();
+
+    bool anyMissingDownloadable = false;
+    for (const auto& s : samples_) {
+        if (s.downloadable && !s.canOpenInEditor) {
+            anyMissingDownloadable = true;
+            break;
+        }
+    }
+
+    ImGui::TextColored(kAccentCyan, "Benchmark & Sample Library");
+    if (hasSetupScript && anyMissingDownloadable) {
+        const float btnW = 240.0F;
+        ImGui::SameLine(std::max(260.0F, ImGui::GetContentRegionAvail().x - btnW));
+        ImGui::BeginDisabled(isBusy);
+        if (ImGui::Button("Download & Generate All", ImVec2(btnW, 30.0F))) {
+            startBenchmarkSetup("all");
+        }
+        ImGui::EndDisabled();
+    }
+    ImGui::TextDisabled("Cataloged from repository/package assets without duplicating large "
+                        "datasets into projects.");
+    ImGui::Spacing();
     ImGui::Separator();
     ImGui::Spacing();
 
+    if (isBusy) {
+        ImGui::BeginChild("BenchmarkProgress", ImVec2(0.0F, 0.0F),
+                          ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY);
+        ImGui::TextColored(kStatusAmber, "Downloading & generating '%s'... Please wait.",
+                           benchmarkSetupActiveScene_.c_str());
+        ImGui::ProgressBar(-1.0F * static_cast<float>(ImGui::GetTime()), ImVec2(-1.0F, 6.0F), "");
+        ImGui::EndChild();
+        ImGui::Spacing();
+    }
+
     if (samples_.empty()) {
-        ImGui::TextDisabled("No repository root detected. Configure Engine/Repo path in Settings.");
+        ImGui::TextDisabled(
+            "No repository/asset root detected. Configure Engine/Repo path in Settings.");
         return;
     }
 
     for (size_t i = 0; i < samples_.size(); ++i) {
         const auto& sample = samples_[i];
         ImGui::PushID(static_cast<int>(i));
-        ImGui::BeginChild("SampleCard", ImVec2(0.0F, 130.0F), true);
-        ImGui::TextColored(ImVec4(0.32F, 0.78F, 0.98F, 1.0F), "%s", sample.name.c_str());
+        ImGui::BeginChild("SampleCard", ImVec2(0.0F, 0.0F),
+                          ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY);
+        ImGui::TextColored(kAccentCyan, "%s", sample.name.c_str());
         ImGui::SameLine();
         if (sample.canOpenInEditor) {
-            ImGui::TextColored(ImVec4(0.30F, 0.85F, 0.48F, 1.0F), "[Ready | %s]",
+            ImGui::TextColored(kStatusGreen, "Ready  |  %s",
                                SampleCatalog::formatByteSize(sample.measuredDiskBytes).c_str());
         } else {
-            ImGui::TextColored(ImVec4(0.95F, 0.35F, 0.35F, 1.0F), "[Missing Assets]");
+            ImGui::TextColored(kStatusRed, "Missing Assets");
         }
         ImGui::TextWrapped("%s", sample.purpose.c_str());
         ImGui::TextDisabled("Scene: %s", sample.sceneRelativePath.c_str());
         ImGui::TextDisabled("Note: %s", sample.knownLimitations.c_str());
+        ImGui::Spacing();
 
         ImGui::BeginDisabled(!sample.canOpenInEditor || !engineInfo_.available);
         if (ImGui::SmallButton("Open Sample in Editor")) {
             launchSampleInEditor(sample);
         }
         ImGui::EndDisabled();
+
+        if (sample.downloadable && !sample.canOpenInEditor && hasSetupScript) {
+            ImGui::SameLine();
+            ImGui::BeginDisabled(isBusy);
+            if (secondaryButton("Download & Generate")) {
+                startBenchmarkSetup(sample.id);
+            }
+            ImGui::EndDisabled();
+        }
         ImGui::EndChild();
         ImGui::PopID();
     }
@@ -801,6 +962,101 @@ void HubApp::launchSampleInEditor(const SampleEntry& sample) {
     } else {
         setStatus(true, "Failed to launch sample: " + std::string(launchRes.error().message));
     }
+}
+
+void HubApp::startBenchmarkSetup(std::string sceneId) {
+    if (benchmarkSetupRunning_.load()) {
+        return;
+    }
+    if (engineInfo_.repositoryRoot.empty()) {
+        setStatus(true, "Cannot setup benchmark: repository/asset root not detected.");
+        return;
+    }
+
+    const std::filesystem::path setupScript =
+        engineInfo_.repositoryRoot / "tools" / "setup_benchmark_scenes.py";
+    std::error_code ec;
+    if (!std::filesystem::is_regular_file(setupScript, ec)) {
+        setStatus(true, "Missing benchmark setup script: " + setupScript.string());
+        return;
+    }
+
+    auto pythonExe = platform::host::findExecutableInPath("python3");
+    if (!pythonExe.has_value()) {
+        pythonExe = platform::host::findExecutableInPath("python");
+    }
+    if (!pythonExe.has_value()) {
+        setStatus(true, "Python 3 not found in PATH. Install Python 3 to download benchmarks.");
+        return;
+    }
+
+    const std::string genName = std::string("generate_benchmark_scenes") +
+                                std::string(platform::host::getExecutableExtension());
+    std::filesystem::path generatorExe;
+    if (engineInfo_.available && !engineInfo_.executablePath.empty()) {
+        const auto sibling = engineInfo_.executablePath.parent_path() / genName;
+        if (std::filesystem::is_regular_file(sibling, ec)) {
+            generatorExe = sibling;
+        }
+    }
+    if (generatorExe.empty() && !config_.hubExecutablePath.empty()) {
+        const auto hubSibling = config_.hubExecutablePath.parent_path() / genName;
+        if (std::filesystem::is_regular_file(hubSibling, ec)) {
+            generatorExe = hubSibling;
+        }
+    }
+
+    if (benchmarkWorker_.joinable()) {
+        benchmarkWorker_.join();
+    }
+
+    benchmarkSetupActiveScene_ = sceneId;
+    benchmarkSetupRunning_.store(true);
+    benchmarkSetupCompleted_.store(false);
+    setStatus(false, "Downloading and generating benchmark scene '" + sceneId + "'...");
+
+    const std::string pyStr = pythonExe->string();
+    const std::string scriptStr = setupScript.string();
+    const std::string rootStr = engineInfo_.repositoryRoot.string();
+    const std::string genStr = generatorExe.string();
+
+    benchmarkWorker_ = std::thread([this, sceneId, pyStr, scriptStr, rootStr, genStr]() {
+        std::string cmd = "\"" + pyStr + "\" \"" + scriptStr + "\" --root \"" + rootStr +
+                          "\" --scene \"" + sceneId + "\"";
+        if (!genStr.empty()) {
+            cmd += " --generator \"" + genStr + "\"";
+        }
+        const int rc = std::system(cmd.c_str());
+        {
+            std::lock_guard<std::mutex> lock(benchmarkResultMutex_);
+            benchmarkSetupSuccess_ = (rc == 0);
+            benchmarkSetupMessage_ =
+                (rc == 0)
+                    ? ("Benchmark scene '" + sceneId + "' downloaded and generated successfully.")
+                    : ("Benchmark setup failed for '" + sceneId + "' (exit code " +
+                       std::to_string(rc) + "). Check console output.");
+        }
+        benchmarkSetupRunning_.store(false);
+        benchmarkSetupCompleted_.store(true);
+    });
+}
+
+void HubApp::pollBenchmarkSetup() {
+    if (!benchmarkSetupCompleted_.exchange(false)) {
+        return;
+    }
+    if (benchmarkWorker_.joinable()) {
+        benchmarkWorker_.join();
+    }
+    bool ok = false;
+    std::string msg;
+    {
+        std::lock_guard<std::mutex> lock(benchmarkResultMutex_);
+        ok = benchmarkSetupSuccess_;
+        msg = benchmarkSetupMessage_;
+    }
+    rescanEnvironment();
+    setStatus(!ok, std::move(msg));
 }
 
 void HubApp::setStatus(bool isError, std::string message) {

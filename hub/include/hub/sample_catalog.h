@@ -27,6 +27,7 @@ struct SampleEntry {
     bool sceneExists{false};
     bool assetsExist{false};
     bool canOpenInEditor{false};
+    bool downloadable{false};
 };
 
 /// @class SampleCatalog

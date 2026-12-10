@@ -40,7 +40,8 @@ uint64_t measurePathBytes(const std::filesystem::path& target) {
 
 SampleEntry inspectSample(const std::filesystem::path& repoRoot, std::string id, std::string name,
                           std::string purpose, std::string sceneRel,
-                          std::vector<std::string> assetRels, std::string limitations) {
+                          std::vector<std::string> assetRels, std::string limitations,
+                          bool downloadable = false) {
     SampleEntry entry{};
     entry.id = std::move(id);
     entry.name = std::move(name);
@@ -48,6 +49,7 @@ SampleEntry inspectSample(const std::filesystem::path& repoRoot, std::string id,
     entry.sceneRelativePath = std::move(sceneRel);
     entry.requiredAssetPaths = std::move(assetRels);
     entry.knownLimitations = std::move(limitations);
+    entry.downloadable = downloadable;
 
     std::error_code ec;
     const std::filesystem::path sceneAbs = repoRoot / entry.sceneRelativePath;
@@ -75,7 +77,7 @@ SampleEntry inspectSample(const std::filesystem::path& repoRoot, std::string id,
 std::vector<SampleEntry>
 SampleCatalog::discoverSamples(const std::filesystem::path& repositoryRoot) {
     std::vector<SampleEntry> samples;
-    samples.reserve(5);
+    samples.reserve(6);
 
     samples.push_back(inspectSample(
         repositoryRoot, "character_tpp_test", "CharacterController TPP Test",
@@ -90,21 +92,24 @@ SampleCatalog::discoverSamples(const std::filesystem::path& repositoryRoot) {
         repositoryRoot, "sponza", "Sponza",
         "Architectural courtyard PBR, directional shadows, GI, and tone-mapping benchmark.",
         "assets/benchmark-scenes/Sponza_Benchmark.hikari", {"test-assets/benchmark/sponza"},
-        "Requires repository working directory for relative test-assets/benchmark/sponza/ paths."));
+        "Requires repository working directory for relative test-assets/benchmark/sponza/ paths.",
+        true));
 
     samples.push_back(inspectSample(
         repositoryRoot, "damaged_helmet", "DamagedHelmet",
         "Single-hero PBR metal/roughness, emissive, and IBL specular validation scene.",
         "assets/benchmark-scenes/DamagedHelmet_Benchmark.hikari", {"test-assets/DamagedHelmet.glb"},
         "Scene manifest references relative texture paths that may report missing external "
-        "textures in the async loader modal while mesh geometry loads from GLB."));
+        "textures in the async loader modal while mesh geometry loads from GLB.",
+        true));
 
     samples.push_back(inspectSample(
         repositoryRoot, "bistro", "Bistro",
         "Large-scale multi-material urban scene stress test (338 textures, async streaming).",
         "assets/benchmark-scenes/Bistro_Benchmark.hikari", {"test-assets/benchmark/bistro"},
         "Large ~365 MB dataset; initial async decode and GPU upload take several seconds and "
-        "require substantial VRAM/RAM."));
+        "require substantial VRAM/RAM.",
+        true));
 
     samples.push_back(inspectSample(
         repositoryRoot, "material_lab", "MaterialLab",
@@ -113,6 +118,13 @@ SampleCatalog::discoverSamples(const std::filesystem::path& repositoryRoot) {
         {"assets/benchmark-scenes/material_lab.gltf", "assets/benchmark-scenes/material_lab.bin"},
         "Designed as a static lighting/material calibration chart rather than an interactive "
         "level."));
+
+    samples.push_back(
+        inspectSample(repositoryRoot, "flight_helmet", "FlightHelmet",
+                      "Multi-material PBR asset benchmark (glass, leather, metal, rubber wood).",
+                      "assets/benchmark-scenes/FlightHelmet_Benchmark.hikari",
+                      {"test-assets/benchmark/flight_helmet"},
+                      "Downloaded on demand into test-assets/benchmark/flight_helmet/.", true));
 
     return samples;
 }

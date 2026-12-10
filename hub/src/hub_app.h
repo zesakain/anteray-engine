@@ -13,10 +13,13 @@
 #include "render/gpu_texture.h"
 
 #include <array>
+#include <atomic>
 #include <filesystem>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
+#include <thread>
 #include <vector>
 
 struct ImGuiContext;
@@ -80,6 +83,8 @@ private:
     void launchProjectInEditor(const std::filesystem::path& projectDir,
                                const ProjectMetadata& metadata);
     void launchSampleInEditor(const SampleEntry& sample);
+    void startBenchmarkSetup(std::string sceneId);
+    void pollBenchmarkSetup();
     void setStatus(bool isError, std::string message);
 
     rhi::RhiDevice* device_{nullptr};
@@ -111,6 +116,15 @@ private:
 
     // Settings form state
     std::array<char, 512> engineOverrideBuf_{};
+
+    // Background benchmark download & generation state
+    std::thread benchmarkWorker_{};
+    std::atomic<bool> benchmarkSetupRunning_{false};
+    std::atomic<bool> benchmarkSetupCompleted_{false};
+    std::mutex benchmarkResultMutex_{};
+    bool benchmarkSetupSuccess_{false};
+    std::string benchmarkSetupActiveScene_{};
+    std::string benchmarkSetupMessage_{};
 
     bool initialized_{false};
 };
