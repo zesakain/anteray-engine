@@ -1,9 +1,10 @@
 # Engine Audio (`engine/audio`)
 
-## Responsibility (Milestone 13A + 13B)
+## Responsibility (Milestone 13A + 13B + 13C)
 - Owns the single authoritative `AudioSystem` lifecycle (`initialize`, `shutdown`, `suspend`, `resume`, `update`).
 - Provides `SdlAudioBackend` (WASAPI on Windows, PipeWire/PulseAudio/ALSA on Linux) and `NullAudioBackend` (headless CI/tests).
 - Manages decoded PCM `AudioClip` handles with voice-refcounted deferred reclamation, bounded `AudioVoiceHandle` pool, `AudioSource` playback controllers, lock-free SPSC `AudioCommandQueue`, and real-time `mixAudioBlock` mixing.
+- Provides 3D spatial audio (`AudioListener`, `SpatialSourceConfig`, Linear/Inverse/Exponential attenuation, equal-power stereo panning, radial Doppler pitch shift, and main-thread `Transform` snapshot integration).
 
 ## What It Does Not Do (Yet)
 - Does **not** decode compressed audio formats (MP3/OGG/FLAC) or stream from disk.
