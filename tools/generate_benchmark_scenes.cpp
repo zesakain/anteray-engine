@@ -794,27 +794,77 @@ static bool generateMaterialLab(const std::filesystem::path& outDir) {
 
 int main(int argc, char** argv) {
     std::filesystem::path outDir = "assets/benchmark-scenes";
-    if (argc > 1) {
-        outDir = argv[1];
+    std::filesystem::path rootDir;
+    std::string sceneFilter = "all";
+
+    for (int i = 1; i < argc; ++i) {
+        std::string_view arg = argv[i];
+        if (arg == "--root" && i + 1 < argc) {
+            rootDir = argv[++i];
+        } else if (arg == "--scene" && i + 1 < argc) {
+            sceneFilter = argv[++i];
+        } else if (arg == "--out" && i + 1 < argc) {
+            outDir = argv[++i];
+        } else if (arg == "--help" || arg == "-h") {
+            std::cout
+                << "Usage: generate_benchmark_scenes [--root <dir>] [--out <dir>] "
+                   "[--scene <all|sponza|flight_helmet|damaged_helmet|bistro|material_lab>]\n";
+            return 0;
+        } else if (!arg.empty() && arg[0] != '-') {
+            outDir = arg;
+        }
     }
 
     std::error_code ec;
+    if (!rootDir.empty()) {
+        std::filesystem::current_path(rootDir, ec);
+        if (ec) {
+            std::cerr << "Failed to switch working directory to root: " << rootDir.string() << " ("
+                      << ec.message() << ")\n";
+            return 1;
+        }
+    }
+
     std::filesystem::create_directories(outDir, ec);
 
-    std::cout << "Generating persistent benchmark scenes into: " << outDir.string() << '\n';
+    std::cout << "Generating persistent benchmark scenes into: " << outDir.string()
+              << " (scene: " << sceneFilter << ")\n";
 
     bool ok = true;
-    ok &= generateSponza(outDir);
-    ok &= generateFlightHelmet(outDir);
-    ok &= generateDamagedHelmet(outDir);
-    ok &= generateBistro(outDir);
-    ok &= generateMaterialLab(outDir);
+    bool matched = false;
+    auto want = [&](std::string_view id) { return sceneFilter == "all" || sceneFilter == id; };
+
+    if (want("sponza")) {
+        matched = true;
+        ok &= generateSponza(outDir);
+    }
+    if (want("flight_helmet")) {
+        matched = true;
+        ok &= generateFlightHelmet(outDir);
+    }
+    if (want("damaged_helmet")) {
+        matched = true;
+        ok &= generateDamagedHelmet(outDir);
+    }
+    if (want("bistro")) {
+        matched = true;
+        ok &= generateBistro(outDir);
+    }
+    if (want("material_lab")) {
+        matched = true;
+        ok &= generateMaterialLab(outDir);
+    }
+
+    if (!matched) {
+        std::cerr << "Unknown --scene filter: " << sceneFilter << '\n';
+        return 1;
+    }
 
     if (!ok) {
         std::cerr << "One or more benchmark scenes failed to generate.\n";
         return 1;
     }
 
-    std::cout << "All benchmark scenes successfully generated.\n";
+    std::cout << "All requested benchmark scenes successfully generated.\n";
     return 0;
 }

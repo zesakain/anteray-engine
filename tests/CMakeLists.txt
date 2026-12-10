@@ -116,10 +116,7 @@ target_compile_definitions(async_scene_loader_test PRIVATE
 )
 add_test(NAME async_scene_loader_test COMMAND async_scene_loader_test)
 
-# Benchmark scene generator and capture tools
-add_executable(generate_benchmark_scenes ${CMAKE_SOURCE_DIR}/tools/generate_benchmark_scenes.cpp)
-target_link_libraries(generate_benchmark_scenes PRIVATE anteray::engine_framework anteray::engine_render)
-
+# Benchmark capture tool
 add_executable(capture_benchmark_scenes ${CMAKE_SOURCE_DIR}/tools/capture_benchmark_scenes.cpp)
 target_link_libraries(capture_benchmark_scenes PRIVATE anteray::engine_framework anteray::engine_render anteray::engine_rhi anteray::engine_world)
 

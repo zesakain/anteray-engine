@@ -98,6 +98,9 @@ jobs:
           Copy-Item "build/release/bin/*.exe" $stage/
           Copy-Item "build/release/bin/*.dll" $stage/
           Copy-Item -Recurse "assets" "$stage/assets"
+          New-Item -ItemType Directory -Force -Path "$stage/tools" | Out-Null
+          Copy-Item "tools/download_benchmark_assets.py" "$stage/tools/"
+          Copy-Item "tools/setup_benchmark_scenes.py" "$stage/tools/"
           Copy-Item "LICENSE" "$stage/LICENSE"
           Copy-Item "README.md" "$stage/README.md"
           Compress-Archive -Path "$stage/*" -DestinationPath "anteray-$dateTag-windows-x86_64.zip" -Force
@@ -182,8 +185,13 @@ jobs:
 
           cp build/release/bin/anteray "${APPDIR}/usr/bin/"
           cp build/release/bin/anteray_hub "${APPDIR}/usr/bin/"
+          if [ -f build/release/bin/generate_benchmark_scenes ]; then
+            cp build/release/bin/generate_benchmark_scenes "${APPDIR}/usr/bin/"
+          fi
           cp -P /usr/local/lib/libSDL3.so* "${APPDIR}/usr/lib/"
           cp -r assets "${APPDIR}/usr/share/anteray/assets"
+          mkdir -p "${APPDIR}/usr/share/anteray/tools"
+          cp tools/download_benchmark_assets.py tools/setup_benchmark_scenes.py "${APPDIR}/usr/share/anteray/tools/"
           cp LICENSE README.md "${APPDIR}/usr/share/anteray/"
 
           python3 - << 'EOF'

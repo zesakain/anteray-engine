@@ -156,6 +156,21 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/src/main.cpp")
         RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin"
     )
 
+    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tools/generate_benchmark_scenes.cpp")
+        add_executable(generate_benchmark_scenes
+            tools/generate_benchmark_scenes.cpp
+        )
+        target_link_libraries(generate_benchmark_scenes
+            PRIVATE
+                anteray::engine_flags
+                anteray::engine_framework
+                anteray::engine_render
+        )
+        set_target_properties(generate_benchmark_scenes PROPERTIES
+            RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin"
+        )
+    endif()
+
     # -------------------------------------------------------------------------
     # Installation & CPack Packaging
     # -------------------------------------------------------------------------
@@ -165,6 +180,11 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/src/main.cpp")
         LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
         ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
     )
+    if(TARGET generate_benchmark_scenes)
+        install(TARGETS generate_benchmark_scenes
+            RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
+        )
+    endif()
 
     if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/assets")
         install(DIRECTORY assets/
