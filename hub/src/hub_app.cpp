@@ -350,13 +350,15 @@ void HubApp::drawUi() {
 
     constexpr ImGuiWindowFlags kRootFlags =
         ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove |
-        ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoBringToFrontOnFocus;
+        ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoBringToFrontOnFocus |
+        ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse;
 
     ImGui::Begin("AnterayHubRoot", nullptr, kRootFlags);
 
     pollBenchmarkSetup();
 
-    ImGui::BeginChild("HubSidebar", ImVec2(220.0F, 0.0F), true);
+    ImGui::BeginChild("HubSidebar", ImVec2(228.0F, 0.0F), ImGuiChildFlags_Borders,
+                      ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
     drawSidebar();
     ImGui::EndChild();
 
@@ -402,18 +404,23 @@ void HubApp::endFrame(rhi::RhiCommandList& cmdList) {
 
 void HubApp::drawSidebar() {
     if (logoTextureId_ != 0) {
-        const float boxSize = 84.0F;
-        const float imgSize = 68.0F;
+        const float boxSize = 80.0F;
+        const float imgSize = 72.0F;
         const float offsetX = (ImGui::GetContentRegionAvail().x - boxSize) * 0.5F;
         if (offsetX > 0.0F) {
             ImGui::SetCursorPosX(ImGui::GetCursorPosX() + offsetX);
         }
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0F, 0.0F));
         ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.025F, 0.032F, 0.050F, 1.00F));
-        ImGui::BeginChild("LogoFrame", ImVec2(boxSize, boxSize), ImGuiChildFlags_Borders);
+        ImGui::BeginChild("LogoFrame", ImVec2(boxSize, boxSize), ImGuiChildFlags_Borders,
+                          ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
         ImGui::SetCursorPos(ImVec2((boxSize - imgSize) * 0.5F, (boxSize - imgSize) * 0.5F));
-        ImGui::Image(static_cast<ImTextureID>(logoTextureId_), ImVec2(imgSize, imgSize));
+        // Crop outer black padding of hikari_logo.jpg so the emblem fills the frame cleanly
+        ImGui::Image(static_cast<ImTextureID>(logoTextureId_), ImVec2(imgSize, imgSize),
+                     ImVec2(0.14F, 0.14F), ImVec2(0.86F, 0.86F));
         ImGui::EndChild();
         ImGui::PopStyleColor();
+        ImGui::PopStyleVar();
         ImGui::Spacing();
     }
 
@@ -446,17 +453,19 @@ void HubApp::drawSidebar() {
     navButton("  Samples", HubTab::Samples);
     navButton("  Settings", HubTab::Settings);
 
-    const float footerHeight = 76.0F;
+    const float footerHeight = 84.0F;
     const float remaining = ImGui::GetContentRegionAvail().y - footerHeight;
-    if (remaining > 12.0F) {
+    if (remaining > 8.0F) {
         ImGui::Dummy(ImVec2(0.0F, remaining));
     } else {
         ImGui::Spacing();
     }
 
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(12.0F, 10.0F));
     ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.065F, 0.082F, 0.118F, 1.00F));
     ImGui::BeginChild("EngineStatusBox", ImVec2(-1.0F, 0.0F),
-                      ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY);
+                      ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY,
+                      ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
     ImGui::TextDisabled("ENGINE STATUS");
     if (engineInfo_.available) {
         ImGui::TextColored(kStatusGreen, "Ready (%s)", engineInfo_.buildFlavor.c_str());
@@ -467,6 +476,7 @@ void HubApp::drawSidebar() {
     }
     ImGui::EndChild();
     ImGui::PopStyleColor();
+    ImGui::PopStyleVar();
 }
 
 void HubApp::drawStatusBanner() {
@@ -479,7 +489,8 @@ void HubApp::drawStatusBanner() {
     ImGui::PushStyleColor(ImGuiCol_ChildBg, bg);
     ImGui::PushStyleColor(ImGuiCol_Border, border);
     ImGui::BeginChild("StatusBanner", ImVec2(0.0F, 0.0F),
-                      ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY);
+                      ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY,
+                      ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
     const float availW = ImGui::GetContentRegionAvail().x;
     ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + std::max(120.0F, availW - 92.0F));
     ImGui::TextUnformatted(statusMessage_.c_str());
@@ -518,7 +529,8 @@ void HubApp::drawHomeTab() {
     ImGui::Spacing();
     if (recents_.entries().empty()) {
         ImGui::BeginChild("EmptyRecents", ImVec2(0.0F, 0.0F),
-                          ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY);
+                          ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY,
+                          ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
         ImGui::TextDisabled("No recent projects yet.");
         ImGui::TextWrapped("Create a new project from the Templates tab or open an existing "
                            "project directory in the Projects tab.");
@@ -531,7 +543,8 @@ void HubApp::drawHomeTab() {
         const auto& entry = recents_.entries()[i];
         ImGui::PushID(static_cast<int>(i));
         ImGui::BeginChild("HomeRecentCard", ImVec2(0.0F, 0.0F),
-                          ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY);
+                          ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY,
+                          ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
         ImGui::Text("%s", entry.projectName.empty() ? "(Unnamed)" : entry.projectName.c_str());
         ImGui::SameLine();
         if (!entry.existsOnDisk) {
@@ -598,7 +611,8 @@ void HubApp::drawProjectsTab() {
             const auto& entry = recents_.entries()[i];
             ImGui::PushID(static_cast<int>(i));
             ImGui::BeginChild("ProjectRow", ImVec2(0.0F, 0.0F),
-                              ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY);
+                              ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY,
+                              ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
             ImGui::Text("%s", entry.projectName.c_str());
             ImGui::SameLine();
             if (!entry.existsOnDisk) {
@@ -646,7 +660,8 @@ void HubApp::drawProjectsTab() {
 
 void HubApp::drawValidationReport(const ProjectValidationReport& report) {
     ImGui::BeginChild("ValidationReport", ImVec2(0.0F, 0.0F),
-                      ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY);
+                      ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY,
+                      ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
     ImGui::Text("Validation Report: %s", report.projectDirectory.string().c_str());
     ImGui::SameLine();
     if (report.status == ProjectValidationStatus::Valid) {
@@ -719,7 +734,8 @@ void HubApp::drawTemplatesTab() {
 
     ImGui::Spacing();
     ImGui::BeginChild("CreateProjectForm", ImVec2(0.0F, 0.0F),
-                      ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY);
+                      ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY,
+                      ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
     ImGui::Text("Project Configuration");
     ImGui::Spacing();
     ImGui::SetNextItemWidth(-160.0F);
@@ -818,7 +834,8 @@ void HubApp::drawSamplesTab() {
 
     if (isBusy) {
         ImGui::BeginChild("BenchmarkProgress", ImVec2(0.0F, 0.0F),
-                          ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY);
+                          ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY,
+                          ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
         ImGui::TextColored(kStatusAmber, "Downloading & generating '%s'... Please wait.",
                            benchmarkSetupActiveScene_.c_str());
         ImGui::ProgressBar(-1.0F * static_cast<float>(ImGui::GetTime()), ImVec2(-1.0F, 6.0F), "");
@@ -836,7 +853,8 @@ void HubApp::drawSamplesTab() {
         const auto& sample = samples_[i];
         ImGui::PushID(static_cast<int>(i));
         ImGui::BeginChild("SampleCard", ImVec2(0.0F, 0.0F),
-                          ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY);
+                          ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY,
+                          ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
         ImGui::TextColored(kAccentCyan, "%s", sample.name.c_str());
         ImGui::SameLine();
         if (sample.canOpenInEditor) {
