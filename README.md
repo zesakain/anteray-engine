@@ -196,6 +196,20 @@ All presets inherit `ANTERAY_WARNINGS_AS_ERRORS=ON` and use the Ninja generator:
 ./build/release/bin/anteray --help
 ```
 
+### Benchmark Scenes (One-Step Download & Generate)
+
+Large third-party benchmark datasets (Sponza, DamagedHelmet, FlightHelmet, Bistro) are not bundled directly in git or release archives. You can download and generate ready-to-open `.hikari` benchmark scenes in two ways:
+
+- **Via ANTERAY Hub** (`anteray_hub`): Open the **Samples** tab and click **Download & Generate** on any benchmark card (or **Download & Generate All Benchmarks**), then click **Open Sample in Editor**.
+- **Via CLI (1-step script)**:
+  ```bash
+  # Download assets and generate all benchmark scenes (requires Python 3)
+  python3 tools/setup_benchmark_scenes.py
+
+  # Or download & generate a single scene (e.g., sponza, damaged_helmet, flight_helmet, bistro)
+  python3 tools/setup_benchmark_scenes.py --scene sponza
+  ```
+
 ---
 
 ## 7. Testing and Validation
