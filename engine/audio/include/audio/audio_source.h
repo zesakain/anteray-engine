@@ -16,6 +16,7 @@
 #pragma once
 
 #include "audio/audio_clip.h"
+#include "audio/audio_spatial.h"
 #include "audio/audio_voice.h"
 #include "core/result.h"
 
@@ -70,12 +71,27 @@ public:
     /// Enables or disables looping.
     void setLooping(bool loop) noexcept;
 
+    /// Configures 3D spatialization, attenuation, and Doppler parameters.
+    void setSpatialConfig(const SpatialSourceConfig& spatial) noexcept;
+    void setSpatialized(bool enabled) noexcept;
+    void setPosition(const Vec3& position) noexcept;
+    void setVelocity(const Vec3& velocity) noexcept;
+
+    /// Snapshots world-space transform and velocity into this source and updates active voice
+    /// spatial parameters if playing.
+    void syncFromTransform(const Transform& worldTransform,
+                           const Vec3& velocityMetersPerSec = {}) noexcept;
+
+    /// Re-evaluates spatial gains and Doppler pitch against the bound `AudioSystem` listener.
+    void updateSpatial() noexcept;
+
     [[nodiscard]] PlaybackState getState() const noexcept;
     [[nodiscard]] AudioClipHandle getClip() const noexcept { return clip_; }
     [[nodiscard]] AudioVoiceHandle getActiveVoice() const noexcept { return activeVoice_; }
     [[nodiscard]] float getVolume() const noexcept { return volume_; }
     [[nodiscard]] float getPitch() const noexcept { return pitch_; }
     [[nodiscard]] bool isLooping() const noexcept { return loop_; }
+    [[nodiscard]] const SpatialSourceConfig& getSpatialConfig() const noexcept { return spatial_; }
 
 private:
     AudioSystem* audioSystem_{nullptr};
@@ -85,6 +101,7 @@ private:
     float pitch_{1.0F};
     bool loop_{false};
     PlaybackState state_{PlaybackState::Stopped};
+    SpatialSourceConfig spatial_{};
 };
 
 } // namespace eng::audio

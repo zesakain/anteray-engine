@@ -27,6 +27,7 @@ enum class AudioCommandType : uint8_t {
     SetVoicePitch = 5,
     SetVoiceLooping = 6,
     SetMasterVolume = 7,
+    SetVoiceSpatial = 8,
 };
 
 /// @struct AudioCommand
@@ -38,6 +39,7 @@ struct AudioCommand {
     const AudioClip* clipPtr{nullptr};
     float floatArg{1.0F};
     float floatArg2{1.0F};
+    float floatArg3{1.0F};
     bool boolArg{false};
 };
 

@@ -19,6 +19,7 @@
 
 #include "audio/audio_backend.h"
 #include "audio/audio_clip.h"
+#include "audio/audio_spatial.h"
 #include "audio/audio_types.h"
 #include "audio/audio_voice.h"
 #include "core/result.h"
@@ -101,6 +102,18 @@ public:
 
     void setMasterVolume(float volume) noexcept;
     [[nodiscard]] float getMasterVolume() const noexcept;
+
+    // -------------------------------------------------------------------------
+    // Spatial Audio (Milestone 13C)
+    // -------------------------------------------------------------------------
+
+    /// Sets the single active 3D audio listener.
+    void setListener(const AudioListener& listener) noexcept;
+    [[nodiscard]] const AudioListener& getListener() const noexcept;
+
+    /// Updates spatial channel gains and Doppler pitch for an active voice via the SPSC queue.
+    [[nodiscard]] Result<void> setVoiceSpatialParams(AudioVoiceHandle voice, float leftGain,
+                                                     float rightGain, float dopplerPitchScale);
 
     /// Deterministic offline/headless mixing helper: drains queued commands and mixes
     /// `frameCount` frames into `outSamples` (size must be >= `frameCount * channels`).

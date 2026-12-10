@@ -80,6 +80,7 @@ struct AudioSystem::Impl {
     float audioThreadMasterVolume{1.0F};
     uint32_t outputSampleRateHz{48000U};
     std::atomic<uint64_t> callbackCount{0U};
+    AudioListener activeListener{};
 
     static void renderCallback(void* userData, float* outSamples, uint32_t frameCount,
                                uint32_t channels) noexcept {
@@ -630,6 +631,40 @@ uint64_t AudioSystem::getDroppedCommandCount() const noexcept {
 
 uint64_t AudioSystem::getCallbackCount() const noexcept {
     return (impl_ != nullptr) ? impl_->callbackCount.load(std::memory_order_relaxed) : 0ULL;
+}
+
+void AudioSystem::setListener(const AudioListener& listener) noexcept {
+    if (impl_ != nullptr) {
+        impl_->activeListener = listener;
+    }
+}
+
+const AudioListener& AudioSystem::getListener() const noexcept {
+    static const AudioListener kDefaultListener{};
+    return (impl_ != nullptr) ? impl_->activeListener : kDefaultListener;
+}
+
+Result<void> AudioSystem::setVoiceSpatialParams(AudioVoiceHandle voice, float leftGain,
+                                                float rightGain, float dopplerPitchScale) {
+    if (!isInitialized() || impl_ == nullptr) {
+        return Error{.code = ErrorCode::InvalidState, .message = "AudioSystem is not initialized"};
+    }
+    uint32_t idx = 0;
+    if (!impl_->resolveVoice(voice, idx)) {
+        return Error{.code = ErrorCode::HandleResolutionFailed,
+                     .message = "Invalid or stale AudioVoiceHandle"};
+    }
+    if (!impl_->commandQueue.tryPush(AudioCommand{
+            .type = AudioCommandType::SetVoiceSpatial,
+            .slotIndex = idx,
+            .generation = voice.generation,
+            .floatArg = std::clamp(leftGain, 0.0F, 4.0F),
+            .floatArg2 = std::clamp(rightGain, 0.0F, 4.0F),
+            .floatArg3 = std::clamp(dopplerPitchScale, 0.25F, 4.0F),
+        })) {
+        return Error{.code = ErrorCode::OutOfMemory, .message = "Audio command queue overflow"};
+    }
+    return Result<void>::success();
 }
 
 } // namespace eng::audio

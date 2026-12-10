@@ -80,6 +80,9 @@ Result<void> AudioSource::play() {
 
     activeVoice_ = voiceRes.value();
     state_ = PlaybackState::Playing;
+    if (spatial_.spatialized) {
+        updateSpatial();
+    }
     return Result<void>::success();
 }
 
@@ -150,6 +153,42 @@ void AudioSource::setLooping(bool loop) noexcept {
     if (audioSystem_ != nullptr && audioSystem_->isInitialized() && activeVoice_.isValid()) {
         (void)audioSystem_->setVoiceLooping(activeVoice_, loop_);
     }
+}
+
+void AudioSource::setSpatialConfig(const SpatialSourceConfig& spatial) noexcept {
+    spatial_ = spatial;
+    updateSpatial();
+}
+
+void AudioSource::setSpatialized(bool enabled) noexcept {
+    spatial_.spatialized = enabled;
+    updateSpatial();
+}
+
+void AudioSource::setPosition(const Vec3& position) noexcept {
+    spatial_.position = position;
+    updateSpatial();
+}
+
+void AudioSource::setVelocity(const Vec3& velocity) noexcept {
+    spatial_.velocity = velocity;
+    updateSpatial();
+}
+
+void AudioSource::syncFromTransform(const Transform& worldTransform,
+                                    const Vec3& velocityMetersPerSec) noexcept {
+    spatial_.position = worldTransform.position;
+    spatial_.velocity = velocityMetersPerSec;
+    updateSpatial();
+}
+
+void AudioSource::updateSpatial() noexcept {
+    if (audioSystem_ == nullptr || !audioSystem_->isInitialized() || !activeVoice_.isValid()) {
+        return;
+    }
+    const SpatialEvalResult eval = evaluateSpatialAudio(audioSystem_->getListener(), spatial_);
+    (void)audioSystem_->setVoiceSpatialParams(activeVoice_, eval.leftGain, eval.rightGain,
+                                              eval.dopplerPitchScale);
 }
 
 PlaybackState AudioSource::getState() const noexcept {

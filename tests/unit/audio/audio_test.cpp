@@ -207,7 +207,7 @@ void testNullBackendLifecycleAndCapabilities() {
     TEST_CHECK(caps.isHeadless);
     TEST_CHECK(!caps.hasPhysicalOutput);
     TEST_CHECK(!caps.supportsDeviceEnumeration);
-    TEST_CHECK(!caps.supportsSpatialAudio);
+    TEST_CHECK(caps.supportsSpatialAudio);
     TEST_CHECK(!caps.supportsStreaming);
     TEST_CHECK(caps.nativeSampleRateHz == 44100U);
     TEST_CHECK(caps.nativeChannels == 2U);

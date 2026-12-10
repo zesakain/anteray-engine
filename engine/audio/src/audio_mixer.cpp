@@ -29,6 +29,9 @@ void applyCommand(const AudioCommand& cmd, std::span<MixVoiceState> mixVoices,
         mv.cursorFrame = 0.0;
         mv.volume = std::clamp(cmd.floatArg, 0.0F, 4.0F);
         mv.pitch = std::clamp(cmd.floatArg2, 0.1F, 4.0F);
+        mv.leftGain = 1.0F;
+        mv.rightGain = 1.0F;
+        mv.dopplerPitchScale = 1.0F;
         mv.loop = cmd.boolArg;
         mv.state =
             (mv.clip != nullptr && mv.clip->isValid()) ? VoiceState::Playing : VoiceState::Stopping;
@@ -67,6 +70,11 @@ void applyCommand(const AudioCommand& cmd, std::span<MixVoiceState> mixVoices,
         break;
     case AudioCommandType::SetVoiceLooping:
         mv.loop = cmd.boolArg;
+        break;
+    case AudioCommandType::SetVoiceSpatial:
+        mv.leftGain = std::clamp(cmd.floatArg, 0.0F, 4.0F);
+        mv.rightGain = std::clamp(cmd.floatArg2, 0.0F, 4.0F);
+        mv.dopplerPitchScale = std::clamp(cmd.floatArg3, 0.25F, 4.0F);
         break;
     case AudioCommandType::StartVoice:
     case AudioCommandType::SetMasterVolume:
@@ -131,8 +139,11 @@ void mixAudioBlock(AudioCommandQueue<512>& queue, std::span<MixVoiceState> mixVo
         const uint32_t clipChannels = mv.clip->getChannels();
         const double rateRatio = (static_cast<double>(mv.clip->getSampleRateHz()) /
                                   static_cast<double>(outputSampleRateHz)) *
-                                 static_cast<double>(mv.pitch);
+                                 static_cast<double>(mv.pitch) *
+                                 static_cast<double>(mv.dopplerPitchScale);
         const float gain = mv.volume * masterVolume;
+        const float leftGain = gain * mv.leftGain;
+        const float rightGain = gain * mv.rightGain;
 
         for (uint32_t f = 0; f < frameCount; ++f) {
             if (mv.cursorFrame >= static_cast<double>(clipFrames)) {
@@ -152,16 +163,23 @@ void mixAudioBlock(AudioCommandQueue<512>& queue, std::span<MixVoiceState> mixVo
             const size_t outBase = static_cast<size_t>(f) * static_cast<size_t>(outChannels);
             if (clipChannels == 1U) {
                 const float mono =
-                    sampleClipLinear(clipSamples, 1U, clipFrames, mv.cursorFrame, 0U) * gain;
-                for (uint32_t ch = 0; ch < outChannels; ++ch) {
-                    outSamples[outBase + ch] += mono;
+                    sampleClipLinear(clipSamples, 1U, clipFrames, mv.cursorFrame, 0U);
+                if (outChannels == 1U) {
+                    outSamples[outBase] += mono * (0.5F * (leftGain + rightGain));
+                } else {
+                    outSamples[outBase + 0U] += mono * leftGain;
+                    outSamples[outBase + 1U] += mono * rightGain;
+                    for (uint32_t ch = 2U; ch < outChannels; ++ch) {
+                        outSamples[outBase + ch] += mono * gain;
+                    }
                 }
             } else {
                 for (uint32_t ch = 0; ch < outChannels; ++ch) {
                     const uint32_t srcCh = (ch < clipChannels) ? ch : (ch % clipChannels);
+                    const float chGain = (ch == 0U) ? leftGain : ((ch == 1U) ? rightGain : gain);
                     const float s = sampleClipLinear(clipSamples, clipChannels, clipFrames,
                                                      mv.cursorFrame, srcCh) *
-                                    gain;
+                                    chGain;
                     outSamples[outBase + ch] += s;
                 }
             }

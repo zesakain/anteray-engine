@@ -22,6 +22,9 @@ struct MixVoiceState {
     double cursorFrame{0.0};
     float volume{1.0F};
     float pitch{1.0F};
+    float leftGain{1.0F};
+    float rightGain{1.0F};
+    float dopplerPitchScale{1.0F};
     bool loop{false};
 };
 
