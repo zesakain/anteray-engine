@@ -1522,6 +1522,164 @@ static int testVulkanGpuTimestampQueries() {
     return 0;
 }
 
+static int testVulkanDeferredResourceDestructionInFlight() {
+    if (eng::platform::host::shouldForceHeadlessEnvironment()) {
+        std::cout << "No display server detected; skipping in-flight deferred destruction test\n";
+        return 0;
+    }
+
+    eng::platform::PlatformConfig platConfig{.headless = false};
+    auto platRes = eng::platform::createPlatform(platConfig);
+    if (!platRes.hasValue()) {
+        std::cout << "Platform init failed; skipping in-flight deferred destruction test\n";
+        return 0;
+    }
+    auto platform = std::move(platRes.value());
+
+    auto winRes = platform->createWindow(eng::platform::WindowDesc{
+        .title = "ANTERAY Deferred Destruction Test",
+        .width = 160,
+        .height = 120,
+        .resizable = false,
+        .fullscreen = false,
+        .headless = false,
+        .vulkan = true,
+    });
+    if (!winRes.hasValue()) {
+        std::cout << "Window creation failed; skipping in-flight deferred destruction test\n";
+        return 0;
+    }
+    auto window = std::move(winRes.value());
+
+    auto devRes = createVulkanDevice(VulkanDeviceDesc{
+        .windowHandle = window->getNativeHandle(),
+        .enableValidation = true,
+    });
+    if (!devRes.hasValue()) {
+        std::cout << "Vulkan swapchain device unavailable; skipping\n";
+        return 0;
+    }
+    auto device = std::move(devRes.value());
+
+    platform->pollEvents();
+    auto acqRes = device->acquireNextImage();
+    if (!acqRes.hasValue()) {
+        std::cout << "Swapchain acquire skipped (" << acqRes.error().message.data() << ")\n";
+        return 0;
+    }
+
+    auto samplerRes = device->createSampler(SamplerDesc{
+        .minFilter = Filter::Linear,
+        .magFilter = Filter::Linear,
+    });
+    TEST_CHECK(samplerRes.hasValue());
+    SamplerHandle sampler = samplerRes.value();
+
+    DescriptorBindingDesc bindingInfo{
+        .binding = 0,
+        .descriptorType = DescriptorType::CombinedImageSampler,
+        .descriptorCount = 1,
+        .stageFlags = ShaderStageFlags::Fragment,
+    };
+    DescriptorSetLayoutDesc setLayoutDesc{
+        .bindings = {bindingInfo},
+    };
+    auto dslRes = device->createDescriptorSetLayout(setLayoutDesc);
+    TEST_CHECK(dslRes.hasValue());
+    DescriptorSetLayoutHandle dsl = dslRes.value();
+
+    DescriptorPoolSize poolSize{.type = DescriptorType::CombinedImageSampler, .count = 1};
+    auto poolRes = device->createDescriptorPool(DescriptorPoolDesc{
+        .maxSets = 1,
+        .poolSizes = {poolSize},
+    });
+    TEST_CHECK(poolRes.hasValue());
+    DescriptorPoolHandle pool = poolRes.value();
+
+    auto setRes = device->allocateDescriptorSet(pool, dsl);
+    TEST_CHECK(setRes.hasValue());
+    DescriptorSetHandle descSet = setRes.value();
+
+    auto texRes = device->createTexture(TextureDesc{
+        .type = TextureType::Texture2D,
+        .format = TextureFormat::RGBA8_UNORM,
+        .width = 4,
+        .height = 4,
+        .depth = 1,
+        .mipLevels = 1,
+        .arrayLayers = 1,
+        .usage = TextureUsageFlags::Sampled,
+    });
+    TEST_CHECK(texRes.hasValue());
+    TextureHandle tex = texRes.value();
+
+    DescriptorWrite texWrite = DescriptorWrite::makeCombinedImageSampler(0, tex, sampler);
+    TEST_CHECK(device->updateDescriptorSet(descSet, std::span{&texWrite, 1}).hasValue());
+
+    auto vsRes = device->createShader(ShaderDesc{
+        .stage = ShaderStageFlags::Vertex,
+        .spirvCode = eng::rhi::test::kTestVertexShaderSpirv,
+        .entryPoint = "main",
+    });
+    auto fsRes = device->createShader(ShaderDesc{
+        .stage = ShaderStageFlags::Fragment,
+        .spirvCode = eng::rhi::test::kTestFragmentShaderSpirv,
+        .entryPoint = "main",
+    });
+    TEST_CHECK(vsRes.hasValue() && fsRes.hasValue());
+
+    auto layoutRes = device->createPipelineLayout(PipelineLayoutDesc{
+        .descriptorSetLayouts = {setLayoutDesc},
+    });
+    TEST_CHECK(layoutRes.hasValue());
+    PipelineLayoutHandle layout = layoutRes.value();
+
+    auto pipeRes = device->createGraphicsPipeline(GraphicsPipelineDesc{
+        .vertexShader = vsRes.value(),
+        .fragmentShader = fsRes.value(),
+        .layout = layout,
+        .colorAttachmentFormats = {device->getSwapchainFormat()},
+    });
+    TEST_CHECK(pipeRes.hasValue());
+    PipelineHandle pipeline = pipeRes.value();
+
+    auto cmdRes = device->createCommandList();
+    TEST_CHECK(cmdRes.hasValue());
+    auto cmd = std::move(cmdRes.value());
+
+    cmd->begin();
+    cmd->beginRenderPass(RenderPassBeginInfo{
+        .clearColor = {0.1F, 0.1F, 0.1F, 1.0F},
+        .clearTarget = true,
+    });
+    cmd->bindPipeline(pipeline);
+    cmd->bindDescriptorSets(layout, 0, {&descSet, 1});
+    cmd->endRenderPass();
+    cmd->end();
+
+    TEST_CHECK(device->submit(cmd.get()).hasValue());
+
+    // Destroy all bound resources immediately while the swapchain submission is in flight.
+    // Deferred destruction must keep underlying Vulkan objects alive until the serial completes.
+    device->destroyGraphicsPipeline(pipeline);
+    device->destroyPipelineLayout(layout);
+    device->destroyDescriptorPool(pool);
+    device->destroyDescriptorSetLayout(dsl);
+    device->destroySampler(sampler);
+    device->destroyTexture(tex);
+    device->destroyShader(vsRes.value());
+    device->destroyShader(fsRes.value());
+
+    // Public handles must be invalidated immediately even while GPU cleanup is deferred.
+    TEST_CHECK(!device->allocateDescriptorSet(pool, dsl).hasValue());
+    TEST_CHECK(!device->updateDescriptorSet(descSet, std::span{&texWrite, 1}).hasValue());
+
+    TEST_CHECK(device->present().hasValue());
+    device->waitIdle();
+
+    return 0;
+}
+
 int main() {
     std::cout << "Running Vulkan RHI Tests...\n";
 
@@ -1599,6 +1757,9 @@ int main() {
         return 1;
     }
     if (testVulkanTextureFormatCapabilities() != 0) {
+        return 1;
+    }
+    if (testVulkanDeferredResourceDestructionInFlight() != 0) {
         return 1;
     }
 
