@@ -220,10 +220,36 @@ private:
         VkDeviceMemory memory{VK_NULL_HANDLE};
         uint64_t retireSerial{0};
     };
+    struct PendingDestroySampler {
+        VkSampler sampler{VK_NULL_HANDLE};
+        uint64_t retireSerial{0};
+    };
+    struct PendingDestroyPipeline {
+        VkPipeline pipeline{VK_NULL_HANDLE};
+        uint64_t retireSerial{0};
+    };
+    struct PendingDestroyPipelineLayout {
+        VkPipelineLayout layout{VK_NULL_HANDLE};
+        std::vector<VkDescriptorSetLayout> descriptorSetLayouts{};
+        uint64_t retireSerial{0};
+    };
+    struct PendingDestroyDescriptorSetLayout {
+        VkDescriptorSetLayout layout{VK_NULL_HANDLE};
+        uint64_t retireSerial{0};
+    };
+    struct PendingDestroyDescriptorPool {
+        VkDescriptorPool pool{VK_NULL_HANDLE};
+        uint64_t retireSerial{0};
+    };
     std::vector<PendingStagingBuffer> pendingStagingBuffers_{};
     std::vector<PendingCommandBuffer> pendingCommandBuffers_{};
     std::vector<PendingDestroyBuffer> pendingDestroyBuffers_{};
     std::vector<PendingDestroyTexture> pendingDestroyTextures_{};
+    std::vector<PendingDestroySampler> pendingDestroySamplers_{};
+    std::vector<PendingDestroyPipeline> pendingDestroyPipelines_{};
+    std::vector<PendingDestroyPipelineLayout> pendingDestroyPipelineLayouts_{};
+    std::vector<PendingDestroyDescriptorSetLayout> pendingDestroyDescriptorSetLayouts_{};
+    std::vector<PendingDestroyDescriptorPool> pendingDestroyDescriptorPools_{};
     mutable std::mutex deferredMutex_{};
 
     void syncSwapchainSemaphores() noexcept;

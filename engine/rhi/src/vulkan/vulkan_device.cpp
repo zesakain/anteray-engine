@@ -824,7 +824,14 @@ void VulkanDevice::destroySampler(SamplerHandle handle) {
         return;
     }
     auto& slot = samplers_[handle.index()];
-    if (slot.sampler != VK_NULL_HANDLE) {
+    if (device_ != VK_NULL_HANDLE && currentSubmissionSerial_ > pollCompletedSubmissionSerial()) {
+        std::lock_guard<std::mutex> lock(deferredMutex_);
+        pendingDestroySamplers_.push_back(PendingDestroySampler{
+            .sampler = slot.sampler,
+            .retireSerial = currentSubmissionSerial_,
+        });
+        slot.sampler = VK_NULL_HANDLE;
+    } else if (slot.sampler != VK_NULL_HANDLE) {
         vkDestroySampler(device_, slot.sampler, nullptr);
         slot.sampler = VK_NULL_HANDLE;
     }
@@ -1013,16 +1020,27 @@ void VulkanDevice::destroyPipelineLayout(PipelineLayoutHandle handle) {
         return;
     }
     auto& slot = pipelineLayouts_[handle.index()];
-    if (slot.layout != VK_NULL_HANDLE) {
-        vkDestroyPipelineLayout(device_, slot.layout, nullptr);
+    if (device_ != VK_NULL_HANDLE && currentSubmissionSerial_ > pollCompletedSubmissionSerial()) {
+        std::lock_guard<std::mutex> lock(deferredMutex_);
+        pendingDestroyPipelineLayouts_.push_back(PendingDestroyPipelineLayout{
+            .layout = slot.layout,
+            .descriptorSetLayouts = std::move(slot.descriptorSetLayouts),
+            .retireSerial = currentSubmissionSerial_,
+        });
         slot.layout = VK_NULL_HANDLE;
-    }
-    for (auto dsl : slot.descriptorSetLayouts) {
-        if (dsl != VK_NULL_HANDLE) {
-            vkDestroyDescriptorSetLayout(device_, dsl, nullptr);
+        slot.descriptorSetLayouts.clear();
+    } else {
+        if (slot.layout != VK_NULL_HANDLE) {
+            vkDestroyPipelineLayout(device_, slot.layout, nullptr);
+            slot.layout = VK_NULL_HANDLE;
         }
+        for (auto dsl : slot.descriptorSetLayouts) {
+            if (dsl != VK_NULL_HANDLE) {
+                vkDestroyDescriptorSetLayout(device_, dsl, nullptr);
+            }
+        }
+        slot.descriptorSetLayouts.clear();
     }
-    slot.descriptorSetLayouts.clear();
     slot.alive = false;
     ++slot.generation;
 }
@@ -1319,7 +1337,14 @@ void VulkanDevice::destroyGraphicsPipeline(PipelineHandle handle) {
         return;
     }
     auto& slot = pipelines_[handle.index()];
-    if (slot.pipeline != VK_NULL_HANDLE) {
+    if (device_ != VK_NULL_HANDLE && currentSubmissionSerial_ > pollCompletedSubmissionSerial()) {
+        std::lock_guard<std::mutex> lock(deferredMutex_);
+        pendingDestroyPipelines_.push_back(PendingDestroyPipeline{
+            .pipeline = slot.pipeline,
+            .retireSerial = currentSubmissionSerial_,
+        });
+        slot.pipeline = VK_NULL_HANDLE;
+    } else if (slot.pipeline != VK_NULL_HANDLE) {
         vkDestroyPipeline(device_, slot.pipeline, nullptr);
         slot.pipeline = VK_NULL_HANDLE;
     }
@@ -1546,7 +1571,7 @@ void VulkanDevice::reclaimCompletedResources() noexcept {
                 destroyFn(vec[i]);
             } else {
                 if (writeIdx != i) {
-                    vec[writeIdx] = vec[i];
+                    vec[writeIdx] = std::move(vec[i]);
                 }
                 ++writeIdx;
             }
@@ -1565,6 +1590,36 @@ void VulkanDevice::reclaimCompletedResources() noexcept {
         }
         if (item.memory != VK_NULL_HANDLE) {
             VulkanMemoryManager::freeMemory(device_, item.memory);
+        }
+    });
+    reclaimVec(pendingDestroyPipelines_, [&](PendingDestroyPipeline& item) {
+        if (item.pipeline != VK_NULL_HANDLE) {
+            vkDestroyPipeline(device_, item.pipeline, nullptr);
+        }
+    });
+    reclaimVec(pendingDestroyPipelineLayouts_, [&](PendingDestroyPipelineLayout& item) {
+        if (item.layout != VK_NULL_HANDLE) {
+            vkDestroyPipelineLayout(device_, item.layout, nullptr);
+        }
+        for (auto dsl : item.descriptorSetLayouts) {
+            if (dsl != VK_NULL_HANDLE) {
+                vkDestroyDescriptorSetLayout(device_, dsl, nullptr);
+            }
+        }
+    });
+    reclaimVec(pendingDestroyDescriptorPools_, [&](PendingDestroyDescriptorPool& item) {
+        if (item.pool != VK_NULL_HANDLE) {
+            vkDestroyDescriptorPool(device_, item.pool, nullptr);
+        }
+    });
+    reclaimVec(pendingDestroyDescriptorSetLayouts_, [&](PendingDestroyDescriptorSetLayout& item) {
+        if (item.layout != VK_NULL_HANDLE) {
+            vkDestroyDescriptorSetLayout(device_, item.layout, nullptr);
+        }
+    });
+    reclaimVec(pendingDestroySamplers_, [&](PendingDestroySampler& item) {
+        if (item.sampler != VK_NULL_HANDLE) {
+            vkDestroySampler(device_, item.sampler, nullptr);
         }
     });
     reclaimVec(pendingDestroyBuffers_, [&](PendingDestroyBuffer& item) {
@@ -2063,7 +2118,14 @@ void VulkanDevice::destroyDescriptorSetLayout(DescriptorSetLayoutHandle handle) 
         return;
     }
     auto& slot = descriptorSetLayouts_[handle.index()];
-    if (slot.layout != VK_NULL_HANDLE) {
+    if (device_ != VK_NULL_HANDLE && currentSubmissionSerial_ > pollCompletedSubmissionSerial()) {
+        std::lock_guard<std::mutex> lock(deferredMutex_);
+        pendingDestroyDescriptorSetLayouts_.push_back(PendingDestroyDescriptorSetLayout{
+            .layout = slot.layout,
+            .retireSerial = currentSubmissionSerial_,
+        });
+        slot.layout = VK_NULL_HANDLE;
+    } else if (slot.layout != VK_NULL_HANDLE) {
         vkDestroyDescriptorSetLayout(device_, slot.layout, nullptr);
         slot.layout = VK_NULL_HANDLE;
     }
@@ -2129,7 +2191,14 @@ void VulkanDevice::destroyDescriptorPool(DescriptorPoolHandle handle) {
         return;
     }
     auto& poolSlot = descriptorPools_[handle.index()];
-    if (poolSlot.pool != VK_NULL_HANDLE) {
+    if (device_ != VK_NULL_HANDLE && currentSubmissionSerial_ > pollCompletedSubmissionSerial()) {
+        std::lock_guard<std::mutex> lock(deferredMutex_);
+        pendingDestroyDescriptorPools_.push_back(PendingDestroyDescriptorPool{
+            .pool = poolSlot.pool,
+            .retireSerial = currentSubmissionSerial_,
+        });
+        poolSlot.pool = VK_NULL_HANDLE;
+    } else if (poolSlot.pool != VK_NULL_HANDLE) {
         vkDestroyDescriptorPool(device_, poolSlot.pool, nullptr);
         poolSlot.pool = VK_NULL_HANDLE;
     }
