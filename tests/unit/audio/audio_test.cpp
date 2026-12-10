@@ -68,6 +68,8 @@ public:
         return 0;
     }
 
+    void setRenderCallback(eng::audio::AudioRenderCallback, void*) noexcept override {}
+
     [[nodiscard]] eng::Result<void> suspend() noexcept override {
         return eng::Error{.code = eng::ErrorCode::NotSupported,
                           .message = "Simulated suspend failure"};
@@ -256,7 +258,7 @@ void testNullBackendLifecycleAndCapabilities() {
 }
 
 void testBackendFailureAndFallbackControl() {
-    // 1. Hardware backend requested with allowNullFallback = false must fail in 13A
+    // 1. PlatformDefault with allowNullFallback = false either opens SDL3 hardware or fails cleanly
     {
         eng::audio::AudioSystem audio;
         eng::audio::AudioConfig cfg{};
@@ -264,13 +266,17 @@ void testBackendFailureAndFallbackControl() {
         cfg.allowNullFallback = false;
 
         auto res = audio.initialize(cfg);
-        TEST_CHECK(!res.hasValue());
-        TEST_CHECK(res.error().code == eng::ErrorCode::NotSupported);
-        TEST_CHECK(audio.getState() == eng::audio::AudioState::Failed);
-        TEST_CHECK(!audio.isInitialized());
+        if (res.hasValue()) {
+            TEST_CHECK(audio.getActiveBackendName() == "SDL3");
+            TEST_CHECK(audio.isInitialized());
+            audio.shutdown();
+        } else {
+            TEST_CHECK(audio.getState() == eng::audio::AudioState::Failed);
+            TEST_CHECK(!audio.isInitialized());
+        }
     }
 
-    // 2. Auto with allowNullFallback = true must fall back cleanly to NullAudioBackend
+    // 2. Auto with allowNullFallback = true must initialize either SDL3 or NullAudioBackend
     {
         eng::audio::AudioSystem audio;
         eng::audio::AudioConfig cfg{};
@@ -279,7 +285,8 @@ void testBackendFailureAndFallbackControl() {
 
         auto res = audio.initialize(cfg);
         TEST_CHECK(res.hasValue());
-        TEST_CHECK(audio.getActiveBackendName() == "NullAudio");
+        TEST_CHECK(audio.getActiveBackendName() == "SDL3" ||
+                   audio.getActiveBackendName() == "NullAudio");
         audio.shutdown();
     }
 
@@ -338,6 +345,7 @@ void testBackendFailureAndFallbackControl() {
             enumerateOutputDevices(std::span<eng::audio::AudioDeviceInfo>) const noexcept override {
                 return 0;
             }
+            void setRenderCallback(eng::audio::AudioRenderCallback, void*) noexcept override {}
             [[nodiscard]] eng::Result<void> suspend() noexcept override {
                 return eng::Result<void>::success();
             }

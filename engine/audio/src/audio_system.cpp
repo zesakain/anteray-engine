@@ -40,24 +40,24 @@ Result<void> AudioSystem::initialize(const AudioConfig& config) {
         return validRes;
     }
 
-    std::unique_ptr<AudioBackend> selectedBackend;
     if (config.backendType == AudioBackendType::Null) {
-        selectedBackend = createNullAudioBackend();
-    } else if (config.backendType == AudioBackendType::Auto ||
-               config.backendType == AudioBackendType::PlatformDefault) {
-        if (!config.allowNullFallback) {
-            state_ = AudioState::Failed;
-            return Error{.code = ErrorCode::NotSupported,
-                         .message =
-                             "No hardware audio backend compiled in Milestone 13A and fallback "
-                             "to NullAudioBackend is disabled"};
-        }
-        ENG_LOG_INFO("Audio", "No hardware audio backend active in Milestone 13A; falling back to "
-                              "NullAudioBackend");
-        selectedBackend = createNullAudioBackend();
+        return initializeWithBackend(createNullAudioBackend(), config);
     }
 
-    return initializeWithBackend(std::move(selectedBackend), config);
+    auto sdlBackend = createSdlAudioBackend();
+    auto sdlRes = initializeWithBackend(std::move(sdlBackend), config);
+    if (sdlRes.hasValue()) {
+        return sdlRes;
+    }
+
+    if (!config.allowNullFallback) {
+        return sdlRes;
+    }
+
+    ENG_LOG_INFO("Audio",
+                 "SDL3 hardware audio backend unavailable; falling back to NullAudioBackend");
+    state_ = AudioState::Uninitialized;
+    return initializeWithBackend(createNullAudioBackend(), config);
 }
 
 Result<void> AudioSystem::initializeWithBackend(std::unique_ptr<AudioBackend> backend,
