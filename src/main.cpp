@@ -552,11 +552,9 @@ body {
                         }
                     } else {
                         conductor.update(fixedStep);
-                        world.progress(static_cast<float>(fixedStep.toSeconds()));
                     }
 #else
                     conductor.update(fixedStep);
-                    world.progress(static_cast<float>(fixedStep.toSeconds()));
 #endif
                     uiSystem.update(fixedStep);
                 }
