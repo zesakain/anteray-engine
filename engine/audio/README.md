@@ -1,14 +1,14 @@
 # Engine Audio (`engine/audio`)
 
-## Responsibility (Milestone 13A)
-- Owns the single authoritative `AudioSystem` lifecycle (`initialize`, `shutdown`, `suspend`, `resume`).
-- Defines backend-agnostic configuration (`AudioConfig`), capability reporting (`AudioCapabilities`), device descriptors (`AudioDeviceInfo`), and the `AudioBackend` abstraction.
-- Provides `NullAudioBackend` for headless CI, unit tests, and environments without audio hardware.
+## Responsibility (Milestone 13A + 13B)
+- Owns the single authoritative `AudioSystem` lifecycle (`initialize`, `shutdown`, `suspend`, `resume`, `update`).
+- Provides `SdlAudioBackend` (WASAPI on Windows, PipeWire/PulseAudio/ALSA on Linux) and `NullAudioBackend` (headless CI/tests).
+- Manages decoded PCM `AudioClip` handles with voice-refcounted deferred reclamation, bounded `AudioVoiceHandle` pool, `AudioSource` playback controllers, lock-free SPSC `AudioCommandQueue`, and real-time `mixAudioBlock` mixing.
 
-## What It Does Not Do (13A Scope)
-- Does **not** perform audio playback, decoding, DSP, mixing, spatialization, or streaming yet (scheduled for Milestone 13B+).
+## What It Does Not Do (Yet)
+- Does **not** decode compressed audio formats (MP3/OGG/FLAC) or stream from disk.
 - Does **not** depend on `engine/render`, `engine/rhi`, `/editor`, or `/game`.
-- Does **not** expose OS-specific or third-party audio headers in public headers.
+- Does **not** expose OS-specific or SDL3 headers in public headers (`engine/audio/include/audio/`).
 - Does **not** interrupt, reset, or recreate audio infrastructure across Two-State Conductor transitions.
 
 ## Collaborators
