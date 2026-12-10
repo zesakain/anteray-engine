@@ -1,0 +1,24 @@
+# engine/audio/CMakeLists.txt
+#
+# Audio subsystem library (Milestone 13A: Architecture Foundation).
+# Strictly independent of Rendering, Editor, and Game modules.
+
+add_library(engine_audio STATIC
+    src/audio_system.cpp
+    src/null/null_audio_backend.cpp
+)
+add_library(anteray::engine_audio ALIAS engine_audio)
+
+target_include_directories(engine_audio
+    PUBLIC
+        $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+        $<INSTALL_INTERFACE:include>
+    PRIVATE
+        $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/src>
+)
+
+target_link_libraries(engine_audio
+    PUBLIC
+        anteray::engine_flags
+        anteray::engine_core
+)

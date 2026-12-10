@@ -15,6 +15,7 @@ add_subdirectory(framework)
 add_subdirectory(render)
 add_subdirectory(physics)
 add_subdirectory(anim)
+add_subdirectory(audio)
 add_subdirectory(script)
 add_subdirectory(ui)
 
@@ -32,6 +33,7 @@ target_link_libraries(engine_base
         anteray::engine_render
         anteray::engine_physics
         anteray::engine_anim
+        anteray::engine_audio
         anteray::engine_script
         anteray::engine_ui
 )

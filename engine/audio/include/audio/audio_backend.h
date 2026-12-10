@@ -1,0 +1,76 @@
+/// @file audio_backend.h
+/// @brief Abstract platform-independent audio backend interface.
+///
+/// Purpose:
+/// Isolates OS and third-party audio APIs (e.g., WASAPI, ALSA, PulseAudio, PipeWire, or
+/// cross-platform wrappers) behind a minimal lifecycle and capability interface.
+///
+/// Ownership and Lifetime:
+/// Created by backend factories (such as `createNullAudioBackend()`) and owned via
+/// `std::unique_ptr<AudioBackend>` by `AudioSystem`.
+///
+/// Thread-safety:
+/// `initialize()`, `shutdown()`, `suspend()`, `resume()`, and `enumerateOutputDevices()` are
+/// main-thread lifecycle operations. Future real-time audio callbacks (Phase 13B+) must remain
+/// strictly internal to the backend implementation and obey real-time safety rules.
+///
+/// Cost:
+/// Cold-path lifecycle interface; zero allocations in `getCapabilities()` and `getBackendName()`.
+
+#pragma once
+
+#include "audio/audio_types.h"
+#include "core/result.h"
+
+#include <memory>
+#include <span>
+#include <string_view>
+
+namespace eng::audio {
+
+/// @class AudioBackend
+/// @brief Abstract backend interface for audio device initialization and capability reporting.
+class AudioBackend {
+public:
+    virtual ~AudioBackend() = default;
+
+    /// Initializes the backend with a validated AudioConfig.
+    ///
+    /// Contract:
+    /// - Must not be called if already initialized (returns `ErrorCode::InvalidState`).
+    /// - On failure, backend must remain in a clean uninitialized state.
+    [[nodiscard]] virtual Result<void> initialize(const AudioConfig& config) = 0;
+
+    /// Shuts down the backend and releases any OS/device resources.
+    ///
+    /// Contract: Idempotent; safe to call multiple times or when uninitialized.
+    virtual void shutdown() noexcept = 0;
+
+    /// Returns true if the backend is currently initialized (including while suspended).
+    [[nodiscard]] virtual bool isInitialized() const noexcept = 0;
+
+    /// Returns accurate capabilities of this backend.
+    [[nodiscard]] virtual const AudioCapabilities& getCapabilities() const noexcept = 0;
+
+    /// Returns the human-readable backend identifier (e.g. "NullAudio").
+    [[nodiscard]] virtual std::string_view getBackendName() const noexcept = 0;
+
+    /// Populates `outDevices` with available output devices without heap allocation.
+    ///
+    /// @return Total number of output devices written into `outDevices` (0 in Null backend).
+    [[nodiscard]] virtual uint32_t
+    enumerateOutputDevices(std::span<AudioDeviceInfo> outDevices) const noexcept = 0;
+
+    /// Suspends hardware output (e.g. OS focus loss) without destroying persistent audio state.
+    [[nodiscard]] virtual Result<void> suspend() noexcept = 0;
+
+    /// Resumes previously suspended hardware output.
+    [[nodiscard]] virtual Result<void> resume() noexcept = 0;
+};
+
+/// Creates the headless NullAudioBackend instance.
+///
+/// Ownership and Lifetime: Caller owns the returned `std::unique_ptr<AudioBackend>`.
+[[nodiscard]] std::unique_ptr<AudioBackend> createNullAudioBackend();
+
+} // namespace eng::audio
