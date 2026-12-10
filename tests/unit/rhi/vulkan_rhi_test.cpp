@@ -1123,6 +1123,18 @@ static int testVulkanBufferReadAndTextureCopy() {
     TEST_CHECK(device->readBuffer(buf, 0, readBack.data(), byteSize).hasValue());
     TEST_CHECK(std::memcmp(sampleData.data(), readBack.data(), byteSize) == 0);
 
+    // Overflow bounds checks for writeBuffer / readBuffer
+    const size_t overflowOffset = ~size_t{0} - 3U;
+    uint8_t smallPayload[4] = {1, 2, 3, 4};
+    auto overflowWriteRes =
+        device->writeBuffer(buf, overflowOffset, smallPayload, sizeof(smallPayload));
+    TEST_CHECK(!overflowWriteRes.hasValue());
+    TEST_CHECK(overflowWriteRes.error().code == eng::ErrorCode::OutOfBounds);
+    auto overflowReadRes =
+        device->readBuffer(buf, overflowOffset, smallPayload, sizeof(smallPayload));
+    TEST_CHECK(!overflowReadRes.hasValue());
+    TEST_CHECK(overflowReadRes.error().code == eng::ErrorCode::OutOfBounds);
+
     // 2. Create offscreen color texture and clear it, then copyTextureToBuffer
     TextureDesc texDesc{
         .type = TextureType::Texture2D,
