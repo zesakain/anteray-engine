@@ -12,6 +12,17 @@
 #include <cstdlib>
 #include <iostream>
 #include <memory>
+#include <type_traits>
+
+// Compile-time ownership & lifecycle invariants for AudioSystem.
+static_assert(!std::is_copy_constructible_v<eng::audio::AudioSystem>,
+              "AudioSystem must not be copy constructible");
+static_assert(!std::is_copy_assignable_v<eng::audio::AudioSystem>,
+              "AudioSystem must not be copy assignable");
+static_assert(!std::is_move_constructible_v<eng::audio::AudioSystem>,
+              "AudioSystem must not be move constructible");
+static_assert(!std::is_move_assignable_v<eng::audio::AudioSystem>,
+              "AudioSystem must not be move assignable");
 
 #define TEST_CHECK(cond)                                                                           \
     do {                                                                                           \
@@ -210,14 +221,28 @@ void testNullBackendLifecycleAndCapabilities() {
     TEST_CHECK(secondInit.error().code == eng::ErrorCode::InvalidState);
     TEST_CHECK(audio.isInitialized());
 
-    // Suspend / Resume lifecycle
+    // Suspend / Resume lifecycle (including idempotency)
     TEST_CHECK(audio.suspend().hasValue());
     TEST_CHECK(audio.getState() == eng::audio::AudioState::Suspended);
     TEST_CHECK(audio.isInitialized());
+    TEST_CHECK(audio.suspend().hasValue()); // idempotent suspend
+    TEST_CHECK(audio.getState() == eng::audio::AudioState::Suspended);
+
     TEST_CHECK(audio.resume().hasValue());
     TEST_CHECK(audio.getState() == eng::audio::AudioState::Initialized);
+    TEST_CHECK(audio.resume().hasValue()); // idempotent resume
+    TEST_CHECK(audio.getState() == eng::audio::AudioState::Initialized);
 
-    // Shutdown and repeated re-initialization
+    // Shutdown from Suspended state
+    TEST_CHECK(audio.suspend().hasValue());
+    TEST_CHECK(audio.getState() == eng::audio::AudioState::Suspended);
+    audio.shutdown();
+    TEST_CHECK(audio.getState() == eng::audio::AudioState::Uninitialized);
+    TEST_CHECK(!audio.isInitialized());
+
+    // Shutdown and repeated re-initialization from Initialized state
+    TEST_CHECK(audio.initialize(cfg).hasValue());
+    TEST_CHECK(audio.isInitialized());
     audio.shutdown();
     TEST_CHECK(audio.getState() == eng::audio::AudioState::Uninitialized);
     TEST_CHECK(!audio.isInitialized());
@@ -276,6 +301,7 @@ void testBackendFailureAndFallbackControl() {
         TEST_CHECK(res.error().code == eng::ErrorCode::DeviceCreationFailed);
         TEST_CHECK(audio.getState() == eng::audio::AudioState::Failed);
         TEST_CHECK(!audio.isInitialized());
+        TEST_CHECK(audio.getActiveBackendName() == "None");
 
         // Safe to recover via shutdown() and re-initialize with Null backend
         audio.shutdown();
@@ -284,7 +310,58 @@ void testBackendFailureAndFallbackControl() {
             audio.initialize({.backendType = eng::audio::AudioBackendType::Null}).hasValue());
     }
 
-    // 5. Suspend/resume on uninitialized system must return InvalidState
+    // 5. Destruction of AudioSystem must invoke backend->shutdown()
+    {
+        bool destroyedCleanly = false;
+        class DestructionCheckBackend final : public eng::audio::AudioBackend {
+        public:
+            explicit DestructionCheckBackend(bool& flag) noexcept : flag_(flag) {}
+            [[nodiscard]] eng::Result<void> initialize(const eng::audio::AudioConfig&) override {
+                initialized_ = true;
+                return eng::Result<void>::success();
+            }
+            void shutdown() noexcept override {
+                if (initialized_) {
+                    flag_ = true;
+                    initialized_ = false;
+                }
+            }
+            [[nodiscard]] bool isInitialized() const noexcept override { return initialized_; }
+            [[nodiscard]] const eng::audio::AudioCapabilities&
+            getCapabilities() const noexcept override {
+                return caps_;
+            }
+            [[nodiscard]] std::string_view getBackendName() const noexcept override {
+                return "DestructionCheck";
+            }
+            [[nodiscard]] uint32_t
+            enumerateOutputDevices(std::span<eng::audio::AudioDeviceInfo>) const noexcept override {
+                return 0;
+            }
+            [[nodiscard]] eng::Result<void> suspend() noexcept override {
+                return eng::Result<void>::success();
+            }
+            [[nodiscard]] eng::Result<void> resume() noexcept override {
+                return eng::Result<void>::success();
+            }
+
+        private:
+            bool& flag_;
+            bool initialized_{false};
+            eng::audio::AudioCapabilities caps_{.backendName = "DestructionCheck",
+                                                .isHeadless = true};
+        };
+
+        {
+            eng::audio::AudioSystem audio;
+            auto backend = std::make_unique<DestructionCheckBackend>(destroyedCleanly);
+            TEST_CHECK(audio.initializeWithBackend(std::move(backend)).hasValue());
+            TEST_CHECK(!destroyedCleanly);
+        }
+        TEST_CHECK(destroyedCleanly);
+    }
+
+    // 6. Suspend/resume on uninitialized system must return InvalidState
     {
         eng::audio::AudioSystem audio;
         TEST_CHECK(!audio.suspend().hasValue());
