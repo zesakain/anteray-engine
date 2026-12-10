@@ -1,8 +1,10 @@
 /// @file audio_system.cpp
-/// @brief Authoritative engine AudioSystem lifecycle, clip registry, and voice pool.
+/// @brief Authoritative engine AudioSystem lifecycle, clip registry, command queue, and voice pool.
 
 #include "audio/audio_system.h"
 
+#include "audio_command_queue.h"
+#include "audio_mixer.h"
 #include "core/log.h"
 #include "core/slot_map.h"
 
@@ -56,15 +58,10 @@ struct AudioClipSlot {
     }
 };
 
-struct VoiceSlot {
+struct VoiceSlotMeta {
     uint32_t generation{1};
-    std::atomic<uint8_t> state{static_cast<uint8_t>(VoiceState::Idle)};
     AudioClipHandle clipHandle{};
-    const AudioClip* clipPtr{nullptr};
     std::atomic<uint32_t>* clipRefCount{nullptr};
-    float volume{1.0F};
-    float pitch{1.0F};
-    bool loop{false};
 };
 
 } // namespace
@@ -73,31 +70,64 @@ struct AudioSystem::Impl {
     std::vector<std::byte> clipStorage{};
     std::unique_ptr<SlotMap<AudioClipSlot>> clips{};
     std::vector<AudioClipHandle> pendingDestroyClips{};
-    std::vector<VoiceSlot> voices{};
-    std::atomic<float> masterVolume{1.0F};
 
-    void initialize(uint32_t maxVoices) {
+    std::vector<VoiceSlotMeta> voiceMeta{};
+    std::vector<std::atomic<uint8_t>> sharedVoiceStates{};
+    std::vector<MixVoiceState> mixVoices{};
+    AudioCommandQueue<512> commandQueue{};
+
+    float mainThreadMasterVolume{1.0F};
+    float audioThreadMasterVolume{1.0F};
+    uint32_t outputSampleRateHz{48000U};
+    std::atomic<uint64_t> callbackCount{0U};
+
+    static void renderCallback(void* userData, float* outSamples, uint32_t frameCount,
+                               uint32_t channels) noexcept {
+        if (userData == nullptr) {
+            return;
+        }
+        auto* self = static_cast<Impl*>(userData);
+        self->callbackCount.fetch_add(1U, std::memory_order_relaxed);
+        mixAudioBlock(self->commandQueue, self->mixVoices, self->sharedVoiceStates,
+                      self->audioThreadMasterVolume, self->outputSampleRateHz, outSamples,
+                      frameCount, channels);
+    }
+
+    void initialize(uint32_t maxVoices, uint32_t sampleRateHz) {
         const size_t bytes = SlotMap<AudioClipSlot>::requiredBytes(kMaxClipCapacity);
         clipStorage.assign(bytes + SlotMap<AudioClipSlot>::requiredAlignment(), std::byte{0});
         clips = std::make_unique<SlotMap<AudioClipSlot>>(clipStorage.data(), kMaxClipCapacity);
         pendingDestroyClips.clear();
         pendingDestroyClips.reserve(32);
 
-        voices = std::vector<VoiceSlot>(maxVoices);
-        masterVolume.store(1.0F, std::memory_order_relaxed);
+        voiceMeta = std::vector<VoiceSlotMeta>(maxVoices);
+        sharedVoiceStates = std::vector<std::atomic<uint8_t>>(maxVoices);
+        for (auto& s : sharedVoiceStates) {
+            s.store(static_cast<uint8_t>(VoiceState::Idle), std::memory_order_relaxed);
+        }
+        mixVoices = std::vector<MixVoiceState>(maxVoices);
+        commandQueue.reset();
+
+        mainThreadMasterVolume = 1.0F;
+        audioThreadMasterVolume = 1.0F;
+        outputSampleRateHz = sampleRateHz;
+        callbackCount.store(0U, std::memory_order_relaxed);
     }
 
     void reset() noexcept {
-        for (auto& v : voices) {
-            if (v.clipRefCount != nullptr) {
-                v.clipRefCount->fetch_sub(1U, std::memory_order_acq_rel);
-                v.clipRefCount = nullptr;
+        for (size_t i = 0; i < voiceMeta.size(); ++i) {
+            if (voiceMeta[i].clipRefCount != nullptr) {
+                voiceMeta[i].clipRefCount->fetch_sub(1U, std::memory_order_acq_rel);
+                voiceMeta[i].clipRefCount = nullptr;
             }
-            v.clipPtr = nullptr;
-            v.clipHandle = {};
-            v.state.store(static_cast<uint8_t>(VoiceState::Idle), std::memory_order_release);
+            voiceMeta[i].clipHandle = {};
+            sharedVoiceStates[i].store(static_cast<uint8_t>(VoiceState::Idle),
+                                       std::memory_order_release);
         }
-        voices.clear();
+        commandQueue.reset();
+        mixVoices.clear();
+        sharedVoiceStates.clear();
+        voiceMeta.clear();
         pendingDestroyClips.clear();
         if (clips != nullptr) {
             clips->clear();
@@ -106,41 +136,43 @@ struct AudioSystem::Impl {
         clipStorage.clear();
     }
 
-    [[nodiscard]] VoiceSlot* resolveVoice(AudioVoiceHandle handle, uint32_t& outIndex) noexcept {
-        if (!handle.isValid() || handle.index >= voices.size()) {
-            return nullptr;
+    [[nodiscard]] bool resolveVoice(AudioVoiceHandle handle, uint32_t& outIndex) const noexcept {
+        if (!handle.isValid() || handle.index >= voiceMeta.size()) {
+            return false;
         }
-        VoiceSlot& slot = voices[handle.index];
-        if (slot.generation != handle.generation) {
-            return nullptr;
+        if (voiceMeta[handle.index].generation != handle.generation) {
+            return false;
         }
-        const auto s = static_cast<VoiceState>(slot.state.load(std::memory_order_acquire));
+        const auto s = static_cast<VoiceState>(
+            sharedVoiceStates[handle.index].load(std::memory_order_acquire));
         if (s == VoiceState::Idle || s == VoiceState::Stopping) {
-            return nullptr;
+            return false;
         }
         outIndex = handle.index;
-        return &slot;
+        return true;
     }
 
-    void releaseVoiceSlot(VoiceSlot& slot) noexcept {
-        if (slot.clipRefCount != nullptr) {
-            slot.clipRefCount->fetch_sub(1U, std::memory_order_acq_rel);
-            slot.clipRefCount = nullptr;
+    void releaseVoiceSlot(uint32_t idx) noexcept {
+        VoiceSlotMeta& meta = voiceMeta[idx];
+        if (meta.clipRefCount != nullptr) {
+            meta.clipRefCount->fetch_sub(1U, std::memory_order_acq_rel);
+            meta.clipRefCount = nullptr;
         }
-        slot.clipPtr = nullptr;
-        slot.clipHandle = {};
-        slot.state.store(static_cast<uint8_t>(VoiceState::Idle), std::memory_order_release);
-        ++slot.generation;
-        if (slot.generation == 0U) {
-            slot.generation = 1U;
+        meta.clipHandle = {};
+        sharedVoiceStates[idx].store(static_cast<uint8_t>(VoiceState::Idle),
+                                     std::memory_order_release);
+        ++meta.generation;
+        if (meta.generation == 0U) {
+            meta.generation = 1U;
         }
     }
 
     void reclaimCompletedAndRetired() noexcept {
-        for (auto& v : voices) {
-            const auto s = static_cast<VoiceState>(v.state.load(std::memory_order_acquire));
+        for (uint32_t i = 0; i < static_cast<uint32_t>(voiceMeta.size()); ++i) {
+            const auto s =
+                static_cast<VoiceState>(sharedVoiceStates[i].load(std::memory_order_acquire));
             if (s == VoiceState::Stopping) {
-                releaseVoiceSlot(v);
+                releaseVoiceSlot(i);
             }
         }
         if (clips == nullptr) {
@@ -236,7 +268,11 @@ Result<void> AudioSystem::initializeWithBackend(std::unique_ptr<AudioBackend> ba
     if (impl_ == nullptr) {
         impl_ = std::make_unique<Impl>();
     }
-    impl_->initialize(config.maxVoices);
+    const uint32_t hwRate = (backend->getCapabilities().nativeSampleRateHz > 0U)
+                                ? backend->getCapabilities().nativeSampleRateHz
+                                : config.sampleRateHz;
+    impl_->initialize(config.maxVoices, hwRate);
+    backend->setRenderCallback(&Impl::renderCallback, impl_.get());
 
     backend_ = std::move(backend);
     config_ = config;
@@ -385,19 +421,32 @@ Result<AudioVoiceHandle> AudioSystem::playClip(AudioClipHandle clip, float volum
 
     impl_->reclaimCompletedAndRetired();
 
-    for (uint32_t i = 0; i < static_cast<uint32_t>(impl_->voices.size()); ++i) {
-        VoiceSlot& v = impl_->voices[i];
-        const auto s = static_cast<VoiceState>(v.state.load(std::memory_order_acquire));
+    for (uint32_t i = 0; i < static_cast<uint32_t>(impl_->voiceMeta.size()); ++i) {
+        const auto s =
+            static_cast<VoiceState>(impl_->sharedVoiceStates[i].load(std::memory_order_acquire));
         if (s == VoiceState::Idle) {
+            VoiceSlotMeta& meta = impl_->voiceMeta[i];
             clipSlot->activeVoiceRefCount.fetch_add(1U, std::memory_order_acq_rel);
-            v.clipHandle = clip;
-            v.clipPtr = &clipSlot->clip;
-            v.clipRefCount = &clipSlot->activeVoiceRefCount;
-            v.volume = std::clamp(volume, 0.0F, 4.0F);
-            v.pitch = std::clamp(pitch, 0.1F, 4.0F);
-            v.loop = loop;
-            v.state.store(static_cast<uint8_t>(VoiceState::Playing), std::memory_order_release);
-            return AudioVoiceHandle{i, v.generation};
+            meta.clipHandle = clip;
+            meta.clipRefCount = &clipSlot->activeVoiceRefCount;
+            impl_->sharedVoiceStates[i].store(static_cast<uint8_t>(VoiceState::Playing),
+                                              std::memory_order_release);
+
+            const AudioCommand cmd{
+                .type = AudioCommandType::StartVoice,
+                .slotIndex = i,
+                .generation = meta.generation,
+                .clipPtr = &clipSlot->clip,
+                .floatArg = std::clamp(volume, 0.0F, 4.0F),
+                .floatArg2 = std::clamp(pitch, 0.1F, 4.0F),
+                .boolArg = loop,
+            };
+            if (!impl_->commandQueue.tryPush(cmd)) {
+                impl_->releaseVoiceSlot(i);
+                return Error{.code = ErrorCode::OutOfMemory,
+                             .message = "Audio command queue overflow"};
+            }
+            return AudioVoiceHandle{i, meta.generation};
         }
     }
 
@@ -409,12 +458,19 @@ Result<void> AudioSystem::pauseVoice(AudioVoiceHandle voice) {
         return Error{.code = ErrorCode::InvalidState, .message = "AudioSystem is not initialized"};
     }
     uint32_t idx = 0;
-    VoiceSlot* slot = impl_->resolveVoice(voice, idx);
-    if (slot == nullptr) {
+    if (!impl_->resolveVoice(voice, idx)) {
         return Error{.code = ErrorCode::HandleResolutionFailed,
                      .message = "Invalid or stale AudioVoiceHandle"};
     }
-    slot->state.store(static_cast<uint8_t>(VoiceState::Paused), std::memory_order_release);
+    impl_->sharedVoiceStates[idx].store(static_cast<uint8_t>(VoiceState::Paused),
+                                        std::memory_order_release);
+    if (!impl_->commandQueue.tryPush(AudioCommand{
+            .type = AudioCommandType::PauseVoice,
+            .slotIndex = idx,
+            .generation = voice.generation,
+        })) {
+        return Error{.code = ErrorCode::OutOfMemory, .message = "Audio command queue overflow"};
+    }
     return Result<void>::success();
 }
 
@@ -423,12 +479,19 @@ Result<void> AudioSystem::resumeVoice(AudioVoiceHandle voice) {
         return Error{.code = ErrorCode::InvalidState, .message = "AudioSystem is not initialized"};
     }
     uint32_t idx = 0;
-    VoiceSlot* slot = impl_->resolveVoice(voice, idx);
-    if (slot == nullptr) {
+    if (!impl_->resolveVoice(voice, idx)) {
         return Error{.code = ErrorCode::HandleResolutionFailed,
                      .message = "Invalid or stale AudioVoiceHandle"};
     }
-    slot->state.store(static_cast<uint8_t>(VoiceState::Playing), std::memory_order_release);
+    impl_->sharedVoiceStates[idx].store(static_cast<uint8_t>(VoiceState::Playing),
+                                        std::memory_order_release);
+    if (!impl_->commandQueue.tryPush(AudioCommand{
+            .type = AudioCommandType::ResumeVoice,
+            .slotIndex = idx,
+            .generation = voice.generation,
+        })) {
+        return Error{.code = ErrorCode::OutOfMemory, .message = "Audio command queue overflow"};
+    }
     return Result<void>::success();
 }
 
@@ -437,12 +500,19 @@ Result<void> AudioSystem::stopVoice(AudioVoiceHandle voice) {
         return Error{.code = ErrorCode::InvalidState, .message = "AudioSystem is not initialized"};
     }
     uint32_t idx = 0;
-    VoiceSlot* slot = impl_->resolveVoice(voice, idx);
-    if (slot == nullptr) {
+    if (!impl_->resolveVoice(voice, idx)) {
         return Error{.code = ErrorCode::HandleResolutionFailed,
                      .message = "Invalid or stale AudioVoiceHandle"};
     }
-    impl_->releaseVoiceSlot(*slot);
+    const bool pushed = impl_->commandQueue.tryPush(AudioCommand{
+        .type = AudioCommandType::StopVoice,
+        .slotIndex = idx,
+        .generation = voice.generation,
+    });
+    impl_->releaseVoiceSlot(idx);
+    if (!pushed) {
+        return Error{.code = ErrorCode::OutOfMemory, .message = "Audio command queue overflow"};
+    }
     return Result<void>::success();
 }
 
@@ -451,12 +521,18 @@ Result<void> AudioSystem::setVoiceVolume(AudioVoiceHandle voice, float volume) {
         return Error{.code = ErrorCode::InvalidState, .message = "AudioSystem is not initialized"};
     }
     uint32_t idx = 0;
-    VoiceSlot* slot = impl_->resolveVoice(voice, idx);
-    if (slot == nullptr) {
+    if (!impl_->resolveVoice(voice, idx)) {
         return Error{.code = ErrorCode::HandleResolutionFailed,
                      .message = "Invalid or stale AudioVoiceHandle"};
     }
-    slot->volume = std::clamp(volume, 0.0F, 4.0F);
+    if (!impl_->commandQueue.tryPush(AudioCommand{
+            .type = AudioCommandType::SetVoiceVolume,
+            .slotIndex = idx,
+            .generation = voice.generation,
+            .floatArg = std::clamp(volume, 0.0F, 4.0F),
+        })) {
+        return Error{.code = ErrorCode::OutOfMemory, .message = "Audio command queue overflow"};
+    }
     return Result<void>::success();
 }
 
@@ -465,12 +541,18 @@ Result<void> AudioSystem::setVoicePitch(AudioVoiceHandle voice, float pitch) {
         return Error{.code = ErrorCode::InvalidState, .message = "AudioSystem is not initialized"};
     }
     uint32_t idx = 0;
-    VoiceSlot* slot = impl_->resolveVoice(voice, idx);
-    if (slot == nullptr) {
+    if (!impl_->resolveVoice(voice, idx)) {
         return Error{.code = ErrorCode::HandleResolutionFailed,
                      .message = "Invalid or stale AudioVoiceHandle"};
     }
-    slot->pitch = std::clamp(pitch, 0.1F, 4.0F);
+    if (!impl_->commandQueue.tryPush(AudioCommand{
+            .type = AudioCommandType::SetVoicePitch,
+            .slotIndex = idx,
+            .generation = voice.generation,
+            .floatArg = std::clamp(pitch, 0.1F, 4.0F),
+        })) {
+        return Error{.code = ErrorCode::OutOfMemory, .message = "Audio command queue overflow"};
+    }
     return Result<void>::success();
 }
 
@@ -479,12 +561,18 @@ Result<void> AudioSystem::setVoiceLooping(AudioVoiceHandle voice, bool loop) {
         return Error{.code = ErrorCode::InvalidState, .message = "AudioSystem is not initialized"};
     }
     uint32_t idx = 0;
-    VoiceSlot* slot = impl_->resolveVoice(voice, idx);
-    if (slot == nullptr) {
+    if (!impl_->resolveVoice(voice, idx)) {
         return Error{.code = ErrorCode::HandleResolutionFailed,
                      .message = "Invalid or stale AudioVoiceHandle"};
     }
-    slot->loop = loop;
+    if (!impl_->commandQueue.tryPush(AudioCommand{
+            .type = AudioCommandType::SetVoiceLooping,
+            .slotIndex = idx,
+            .generation = voice.generation,
+            .boolArg = loop,
+        })) {
+        return Error{.code = ErrorCode::OutOfMemory, .message = "Audio command queue overflow"};
+    }
     return Result<void>::success();
 }
 
@@ -493,7 +581,7 @@ bool AudioSystem::isVoiceActive(AudioVoiceHandle voice) const noexcept {
         return false;
     }
     uint32_t idx = 0;
-    return impl_->resolveVoice(voice, idx) != nullptr;
+    return impl_->resolveVoice(voice, idx);
 }
 
 uint32_t AudioSystem::getActiveVoiceCount() const noexcept {
@@ -501,8 +589,8 @@ uint32_t AudioSystem::getActiveVoiceCount() const noexcept {
         return 0;
     }
     uint32_t count = 0;
-    for (const auto& v : impl_->voices) {
-        const auto s = static_cast<VoiceState>(v.state.load(std::memory_order_acquire));
+    for (const auto& stateAtom : impl_->sharedVoiceStates) {
+        const auto s = static_cast<VoiceState>(stateAtom.load(std::memory_order_acquire));
         if (s == VoiceState::Playing || s == VoiceState::Paused) {
             ++count;
         }
@@ -512,15 +600,36 @@ uint32_t AudioSystem::getActiveVoiceCount() const noexcept {
 
 void AudioSystem::setMasterVolume(float volume) noexcept {
     if (impl_ != nullptr) {
-        impl_->masterVolume.store(std::clamp(volume, 0.0F, 4.0F), std::memory_order_release);
+        const float clamped = std::clamp(volume, 0.0F, 4.0F);
+        impl_->mainThreadMasterVolume = clamped;
+        (void)impl_->commandQueue.tryPush(AudioCommand{
+            .type = AudioCommandType::SetMasterVolume,
+            .floatArg = clamped,
+        });
     }
 }
 
 float AudioSystem::getMasterVolume() const noexcept {
     if (impl_ != nullptr) {
-        return impl_->masterVolume.load(std::memory_order_acquire);
+        return impl_->mainThreadMasterVolume;
     }
     return 1.0F;
+}
+
+void AudioSystem::renderMixForTesting(float* outSamples, uint32_t frameCount,
+                                      uint32_t channels) noexcept {
+    if (!isInitialized() || impl_ == nullptr) {
+        return;
+    }
+    Impl::renderCallback(impl_.get(), outSamples, frameCount, channels);
+}
+
+uint64_t AudioSystem::getDroppedCommandCount() const noexcept {
+    return (impl_ != nullptr) ? impl_->commandQueue.getDroppedCount() : 0ULL;
+}
+
+uint64_t AudioSystem::getCallbackCount() const noexcept {
+    return (impl_ != nullptr) ? impl_->callbackCount.load(std::memory_order_relaxed) : 0ULL;
 }
 
 } // namespace eng::audio

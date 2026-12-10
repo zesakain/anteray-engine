@@ -102,6 +102,13 @@ public:
     void setMasterVolume(float volume) noexcept;
     [[nodiscard]] float getMasterVolume() const noexcept;
 
+    /// Deterministic offline/headless mixing helper: drains queued commands and mixes
+    /// `frameCount` frames into `outSamples` (size must be >= `frameCount * channels`).
+    void renderMixForTesting(float* outSamples, uint32_t frameCount, uint32_t channels) noexcept;
+
+    [[nodiscard]] uint64_t getDroppedCommandCount() const noexcept;
+    [[nodiscard]] uint64_t getCallbackCount() const noexcept;
+
 private:
     struct Impl;
     std::unique_ptr<Impl> impl_{};
