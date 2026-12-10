@@ -41,8 +41,8 @@ public:
 
     AudioSystem(const AudioSystem&) = delete;
     AudioSystem& operator=(const AudioSystem&) = delete;
-    AudioSystem(AudioSystem&&) noexcept = default;
-    AudioSystem& operator=(AudioSystem&&) noexcept = default;
+    AudioSystem(AudioSystem&&) = delete;
+    AudioSystem& operator=(AudioSystem&&) = delete;
 
     /// Initializes the audio subsystem using the backend strategy specified in `config`.
     ///
