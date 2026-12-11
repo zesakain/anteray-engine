@@ -757,6 +757,9 @@ Result<void> AudioSystem::suspend() noexcept {
         return Error{.code = ErrorCode::InvalidState,
                      .message = "Cannot suspend AudioSystem when not initialized"};
     }
+    if (impl_ != nullptr) {
+        impl_->assertOwnerThread();
+    }
     if (state_ == AudioState::Suspended) {
         return Result<void>::success();
     }
@@ -772,6 +775,9 @@ Result<void> AudioSystem::resume() noexcept {
     if (!isInitialized() || backend_ == nullptr) {
         return Error{.code = ErrorCode::InvalidState,
                      .message = "Cannot resume AudioSystem when not initialized"};
+    }
+    if (impl_ != nullptr) {
+        impl_->assertOwnerThread();
     }
     if (state_ == AudioState::Initialized) {
         return Result<void>::success();
@@ -789,6 +795,7 @@ Result<AudioClipHandle> AudioSystem::createClip(const AudioClipDesc& desc) {
         return Error{.code = ErrorCode::InvalidState,
                      .message = "Cannot create AudioClip when AudioSystem is not initialized"};
     }
+    impl_->assertOwnerThread();
     auto clipRes = AudioClip::createFromPcm(desc);
     if (!clipRes.hasValue()) {
         return clipRes.error();
@@ -805,6 +812,7 @@ void AudioSystem::destroyClip(AudioClipHandle handle) noexcept {
     if (impl_ == nullptr || impl_->clips == nullptr || !handle.isValid()) {
         return;
     }
+    impl_->assertOwnerThread();
     AudioClipSlot* slot = impl_->clips->get(handle);
     if (slot == nullptr || slot->pendingDestroy) {
         return;
@@ -989,6 +997,7 @@ Result<void> AudioSystem::setVoiceVolume(AudioVoiceHandle voice, float volume) {
     if (!isInitialized() || impl_ == nullptr) {
         return Error{.code = ErrorCode::InvalidState, .message = "AudioSystem is not initialized"};
     }
+    impl_->assertOwnerThread();
     uint32_t idx = 0;
     if (!impl_->resolveVoice(voice, idx)) {
         return Error{.code = ErrorCode::HandleResolutionFailed,
@@ -1009,6 +1018,7 @@ Result<void> AudioSystem::setVoicePitch(AudioVoiceHandle voice, float pitch) {
     if (!isInitialized() || impl_ == nullptr) {
         return Error{.code = ErrorCode::InvalidState, .message = "AudioSystem is not initialized"};
     }
+    impl_->assertOwnerThread();
     uint32_t idx = 0;
     if (!impl_->resolveVoice(voice, idx)) {
         return Error{.code = ErrorCode::HandleResolutionFailed,
@@ -1029,6 +1039,7 @@ Result<void> AudioSystem::setVoiceLooping(AudioVoiceHandle voice, bool loop) {
     if (!isInitialized() || impl_ == nullptr) {
         return Error{.code = ErrorCode::InvalidState, .message = "AudioSystem is not initialized"};
     }
+    impl_->assertOwnerThread();
     uint32_t idx = 0;
     if (!impl_->resolveVoice(voice, idx)) {
         return Error{.code = ErrorCode::HandleResolutionFailed,
@@ -1112,6 +1123,9 @@ uint64_t AudioSystem::getCallbackCount() const noexcept {
 
 void AudioSystem::setListener(const AudioListener& listener) noexcept {
     if (impl_ != nullptr) {
+        if (isInitialized()) {
+            impl_->assertOwnerThread();
+        }
         impl_->activeListener = listener;
     }
 }
@@ -1126,6 +1140,7 @@ Result<void> AudioSystem::setVoiceSpatialParams(AudioVoiceHandle voice, float le
     if (!isInitialized() || impl_ == nullptr) {
         return Error{.code = ErrorCode::InvalidState, .message = "AudioSystem is not initialized"};
     }
+    impl_->assertOwnerThread();
     uint32_t idx = 0;
     if (!impl_->resolveVoice(voice, idx)) {
         return Error{.code = ErrorCode::HandleResolutionFailed,
@@ -1155,6 +1170,7 @@ Result<AudioBusHandle> AudioSystem::createBus(std::string_view name, AudioBusHan
     if (!isInitialized() || impl_ == nullptr) {
         return Error{.code = ErrorCode::InvalidState, .message = "AudioSystem is not initialized"};
     }
+    impl_->assertOwnerThread();
     uint32_t parentIdx = 0U;
     if (parent.isValid() && !impl_->resolveBus(parent, parentIdx)) {
         return Error{.code = ErrorCode::HandleResolutionFailed,
@@ -1189,6 +1205,7 @@ Result<void> AudioSystem::destroyBus(AudioBusHandle bus) noexcept {
     if (!isInitialized() || impl_ == nullptr) {
         return Error{.code = ErrorCode::InvalidState, .message = "AudioSystem is not initialized"};
     }
+    impl_->assertOwnerThread();
     uint32_t idx = 0U;
     if (!impl_->resolveBus(bus, idx)) {
         return Error{.code = ErrorCode::HandleResolutionFailed,
@@ -1254,6 +1271,7 @@ Result<void> AudioSystem::setBusParent(AudioBusHandle bus, AudioBusHandle parent
     if (!isInitialized() || impl_ == nullptr) {
         return Error{.code = ErrorCode::InvalidState, .message = "AudioSystem is not initialized"};
     }
+    impl_->assertOwnerThread();
     uint32_t busIdx = 0U;
     if (!impl_->resolveBus(bus, busIdx)) {
         return Error{.code = ErrorCode::HandleResolutionFailed,
@@ -1386,6 +1404,7 @@ Result<void> AudioSystem::setVoiceBus(AudioVoiceHandle voice, AudioBusHandle bus
     if (!isInitialized() || impl_ == nullptr) {
         return Error{.code = ErrorCode::InvalidState, .message = "AudioSystem is not initialized"};
     }
+    impl_->assertOwnerThread();
     uint32_t voiceIdx = 0U;
     if (!impl_->resolveVoice(voice, voiceIdx)) {
         return Error{.code = ErrorCode::HandleResolutionFailed,
@@ -1412,6 +1431,7 @@ Result<uint32_t> AudioSystem::addBusEffect(AudioBusHandle bus, const AudioEffect
     if (!isInitialized() || impl_ == nullptr) {
         return Error{.code = ErrorCode::InvalidState, .message = "AudioSystem is not initialized"};
     }
+    impl_->assertOwnerThread();
     uint32_t idx = 0U;
     if (!impl_->resolveBus(bus, idx)) {
         return Error{.code = ErrorCode::HandleResolutionFailed,
@@ -1445,6 +1465,7 @@ Result<void> AudioSystem::setBusEffectParams(AudioBusHandle bus, uint32_t slotIn
     if (!isInitialized() || impl_ == nullptr) {
         return Error{.code = ErrorCode::InvalidState, .message = "AudioSystem is not initialized"};
     }
+    impl_->assertOwnerThread();
     uint32_t idx = 0U;
     if (!impl_->resolveBus(bus, idx)) {
         return Error{.code = ErrorCode::HandleResolutionFailed,
@@ -1473,6 +1494,7 @@ Result<void> AudioSystem::removeBusEffect(AudioBusHandle bus, uint32_t slotIndex
     if (!isInitialized() || impl_ == nullptr) {
         return Error{.code = ErrorCode::InvalidState, .message = "AudioSystem is not initialized"};
     }
+    impl_->assertOwnerThread();
     uint32_t idx = 0U;
     if (!impl_->resolveBus(bus, idx)) {
         return Error{.code = ErrorCode::HandleResolutionFailed,
@@ -1499,6 +1521,7 @@ Result<AudioClipHandle> AudioSystem::loadClipFromFile(std::string_view filePath)
         return Error{.code = ErrorCode::InvalidState,
                      .message = "Cannot load clip when AudioSystem is not initialized"};
     }
+    impl_->assertOwnerThread();
     if (filePath.empty()) {
         return Error{.code = ErrorCode::InvalidArgument, .message = "Audio file path is empty"};
     }
@@ -1624,6 +1647,7 @@ void AudioSystem::unloadCachedClip(std::string_view filePath) noexcept {
     if (!isInitialized() || impl_ == nullptr || impl_->clips == nullptr || filePath.empty()) {
         return;
     }
+    impl_->assertOwnerThread();
     const uint64_t hash = impl_->hashClipPath(filePath);
     for (size_t i = 0; i < impl_->cachedClipRefs.size(); ++i) {
         if (impl_->cachedClipRefs[i].pathHash == hash &&
@@ -1639,6 +1663,9 @@ void AudioSystem::unloadCachedClip(std::string_view filePath) noexcept {
 
 void AudioSystem::setResourceMemoryBudget(size_t budgetBytes) noexcept {
     if (impl_ != nullptr) {
+        if (isInitialized()) {
+            impl_->assertOwnerThread();
+        }
         impl_->resourceBudgetBytes = budgetBytes;
     }
 }
@@ -1675,6 +1702,9 @@ void AudioSystem::bindJobSystem(JobSystem* jobSystem) noexcept {
     if (impl_ == nullptr || impl_->jobSystem == jobSystem) {
         return;
     }
+    if (isInitialized()) {
+        impl_->assertOwnerThread();
+    }
     if (impl_->jobSystem != nullptr) {
         for (auto& s : impl_->streams) {
             if (s != nullptr && s->activeJob.isValid()) {
@@ -1693,6 +1723,7 @@ Result<AudioStreamHandle> AudioSystem::createStream(const AudioStreamDesc& desc)
         return Error{.code = ErrorCode::InvalidState,
                      .message = "Cannot create stream when AudioSystem is not initialized"};
     }
+    impl_->assertOwnerThread();
     if (desc.filePath.empty() && desc.memoryData.empty()) {
         return Error{.code = ErrorCode::InvalidArgument,
                      .message = "AudioStreamDesc requires either filePath or memoryData"};
@@ -1766,6 +1797,9 @@ void AudioSystem::destroyStream(AudioStreamHandle handle) noexcept {
     if (impl_ == nullptr || !handle.isValid() || handle.index >= kMaxAudioStreams) {
         return;
     }
+    if (isInitialized()) {
+        impl_->assertOwnerThread();
+    }
     AudioStreamSlot* s = impl_->streams[handle.index].get();
     if (s == nullptr || !s->allocated || s->generation != handle.generation) {
         return;
@@ -1802,6 +1836,7 @@ Result<AudioVoiceHandle> AudioSystem::playStream(AudioStreamHandle stream, float
         return Error{.code = ErrorCode::InvalidState,
                      .message = "Cannot play stream when AudioSystem is not initialized"};
     }
+    impl_->assertOwnerThread();
     uint32_t streamIdx = 0U;
     AudioStreamSlot* streamSlot = impl_->resolveStream(stream, streamIdx);
     if (streamSlot == nullptr) {
@@ -1858,6 +1893,7 @@ Result<void> AudioSystem::seekStream(AudioStreamHandle stream, uint64_t frameInd
     if (!isInitialized() || impl_ == nullptr) {
         return Error{.code = ErrorCode::InvalidState, .message = "AudioSystem is not initialized"};
     }
+    impl_->assertOwnerThread();
     uint32_t streamIdx = 0U;
     AudioStreamSlot* s = impl_->resolveStream(stream, streamIdx);
     if (s == nullptr || s->decoder == nullptr) {

@@ -13,7 +13,15 @@
 /// Non-copyable, non-movable. Destructor guarantees orderly `shutdown()`.
 ///
 /// Thread-safety:
-/// Main-thread lifecycle and control API.
+/// - `AudioSystem` is a single-producer control object: all lifecycle, playback, mixer,
+///   clip/cache, and stream control methods (`update`, `play*`, `stop*`, `pause*`, `resume*`,
+///   `setVoice*`, `*Bus*`, `createStream`, `destroyStream`, `seekStream`, `loadClipFromFile`,
+///   `setListener`, etc.) must be called from the owning simulation/control thread recorded at
+///   `initialize()`. Debug builds enforce this via `ENG_ASSERT`; Release builds rely on this
+///   documented contract.
+/// - The real-time audio callback reads only lock-free SPSC queues and atomic state.
+/// - Atomic telemetry (`getCallbackCount()`, `getDroppedCommandCount()`, `getActiveVoiceCount()`,
+///   `getStreamUnderrunCount()`) is safe to read concurrently.
 
 #pragma once
 
