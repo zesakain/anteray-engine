@@ -1728,6 +1728,7 @@ Result<AudioVoiceHandle> AudioSystem::playStream(AudioStreamHandle stream, float
                 .floatArg = std::clamp(volume, 0.0F, 4.0F),
                 .floatArg2 = 1.0F,
                 .u32Arg = busIndex,
+                .u32Arg2 = streamSlot->metadata.sampleRateHz,
                 .boolArg = streamSlot->loop.load(std::memory_order_relaxed),
             };
             if (!impl_->commandQueue.tryPush(cmd)) {

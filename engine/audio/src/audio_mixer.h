@@ -28,6 +28,12 @@ struct MixVoiceState {
     const AudioClip* clip{nullptr};
     AudioSampleRingBuffer* streamRingBuffer{nullptr};
     double cursorFrame{0.0};
+    uint32_t streamSampleRateHz{48000U};
+    double streamFracPos{0.0};
+    uint32_t streamFlushEpoch{0U};
+    std::array<float, 8> streamPrevFrame{};
+    std::array<float, 8> streamCurrFrame{};
+    bool streamHasCachedFrames{false};
     float volume{1.0F};
     float pitch{1.0F};
     float leftGain{1.0F};

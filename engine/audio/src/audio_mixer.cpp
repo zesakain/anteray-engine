@@ -77,6 +77,13 @@ void applyCommand(const AudioCommand& cmd, std::span<MixVoiceState> mixVoices,
         mv.clip = cmd.clipPtr;
         mv.streamRingBuffer = cmd.streamRingBuffer;
         mv.cursorFrame = 0.0;
+        mv.streamSampleRateHz = (cmd.u32Arg2 > 0U) ? cmd.u32Arg2 : 48000U;
+        mv.streamFracPos = 0.0;
+        mv.streamFlushEpoch =
+            (mv.streamRingBuffer != nullptr) ? mv.streamRingBuffer->getFlushEpoch() : 0U;
+        mv.streamPrevFrame = {};
+        mv.streamCurrFrame = {};
+        mv.streamHasCachedFrames = false;
         mv.volume = std::clamp(cmd.floatArg, 0.0F, 4.0F);
         mv.pitch = std::clamp(cmd.floatArg2, 0.1F, 4.0F);
         mv.leftGain = 1.0F;
@@ -232,7 +239,6 @@ void mixChunk(std::span<MixVoiceState> mixVoices, std::span<MixBusState> mixBuse
     }
 
     // 2. Accumulate active voices into their routed bus stereo buffer
-    std::array<float, kMaxMixChunkFrames * 8U> streamScratch{};
     for (size_t vIdx = 0; vIdx < mixVoices.size(); ++vIdx) {
         MixVoiceState& mv = mixVoices[vIdx];
         if (mv.state != VoiceState::Playing) {
@@ -247,31 +253,93 @@ void mixChunk(std::span<MixVoiceState> mixVoices, std::span<MixBusState> mixBuse
 
         if (mv.streamRingBuffer != nullptr) {
             const uint32_t streamCh = std::clamp(mv.streamRingBuffer->getChannels(), 1U, 8U);
-            bool underrun = false;
-            const uint32_t readCount =
-                mv.streamRingBuffer->readFrames(streamScratch.data(), chunkFrames, underrun);
-            if (busAudible) {
-                for (uint32_t f = 0; f < chunkFrames; ++f) {
-                    const size_t srcBase = static_cast<size_t>(f) * streamCh;
+            const uint32_t currentFlushEpoch = mv.streamRingBuffer->getFlushEpoch();
+            if (currentFlushEpoch != mv.streamFlushEpoch) {
+                mv.streamFlushEpoch = currentFlushEpoch;
+                mv.streamHasCachedFrames = false;
+                mv.streamFracPos = 0.0;
+            }
+
+            if (!mv.streamHasCachedFrames) {
+                bool underrun = false;
+                const uint32_t r0 =
+                    mv.streamRingBuffer->readFrames(mv.streamPrevFrame.data(), 1U, underrun);
+                if (r0 == 0U) {
+                    if (mv.streamRingBuffer->isEndOfStream() &&
+                        mv.streamRingBuffer->availableToRead() == 0U) {
+                        mv.state = VoiceState::Idle;
+                        mv.streamRingBuffer = nullptr;
+                        if (vIdx < sharedVoiceStates.size()) {
+                            sharedVoiceStates[vIdx].store(static_cast<uint8_t>(VoiceState::Retired),
+                                                          std::memory_order_release);
+                        }
+                    }
+                    continue;
+                }
+                const uint32_t r1 =
+                    mv.streamRingBuffer->readFrames(mv.streamCurrFrame.data(), 1U, underrun);
+                if (r1 == 0U) {
+                    mv.streamCurrFrame = mv.streamPrevFrame;
+                }
+                mv.streamHasCachedFrames = true;
+                mv.streamFracPos = 0.0;
+            }
+
+            const double rawRateRatio = (static_cast<double>(mv.streamSampleRateHz) /
+                                         static_cast<double>(outputSampleRateHz)) *
+                                        static_cast<double>(mv.pitch) *
+                                        static_cast<double>(mv.dopplerPitchScale);
+            const double rateRatio = std::clamp(rawRateRatio, 0.01, 16.0);
+
+            for (uint32_t f = 0; f < chunkFrames; ++f) {
+                bool streamEnded = false;
+                while (mv.streamFracPos >= 1.0) {
+                    mv.streamPrevFrame = mv.streamCurrFrame;
+                    bool underrun = false;
+                    const uint32_t rNext =
+                        mv.streamRingBuffer->readFrames(mv.streamCurrFrame.data(), 1U, underrun);
+                    if (rNext == 0U) {
+                        if (mv.streamRingBuffer->isEndOfStream() &&
+                            mv.streamRingBuffer->availableToRead() == 0U) {
+                            streamEnded = true;
+                            break;
+                        }
+                        // Underrun: keep silence and wait for producer refill.
+                        mv.streamPrevFrame = {};
+                        mv.streamCurrFrame = {};
+                        mv.streamFracPos = 0.0;
+                        break;
+                    }
+                    mv.streamFracPos -= 1.0;
+                }
+
+                if (streamEnded) {
+                    mv.state = VoiceState::Idle;
+                    mv.streamRingBuffer = nullptr;
+                    if (vIdx < sharedVoiceStates.size()) {
+                        sharedVoiceStates[vIdx].store(static_cast<uint8_t>(VoiceState::Retired),
+                                                      std::memory_order_release);
+                    }
+                    break;
+                }
+
+                if (busAudible) {
+                    const float frac = static_cast<float>(mv.streamFracPos);
                     const size_t dstBase = static_cast<size_t>(f) * 2U;
+                    const float sL = mv.streamPrevFrame[0] +
+                                     frac * (mv.streamCurrFrame[0] - mv.streamPrevFrame[0]);
                     if (streamCh == 1U) {
-                        const float s = streamScratch[srcBase];
-                        busBuf[dstBase] += s * leftGain;
-                        busBuf[dstBase + 1U] += s * rightGain;
+                        busBuf[dstBase] += sL * leftGain;
+                        busBuf[dstBase + 1U] += sL * rightGain;
                     } else {
-                        busBuf[dstBase] += streamScratch[srcBase] * leftGain;
-                        busBuf[dstBase + 1U] += streamScratch[srcBase + 1U] * rightGain;
+                        const float sR = mv.streamPrevFrame[1] +
+                                         frac * (mv.streamCurrFrame[1] - mv.streamPrevFrame[1]);
+                        busBuf[dstBase] += sL * leftGain;
+                        busBuf[dstBase + 1U] += sR * rightGain;
                     }
                 }
-            }
-            if (readCount == 0U && mv.streamRingBuffer->isEndOfStream() &&
-                mv.streamRingBuffer->availableToRead() == 0U) {
-                mv.state = VoiceState::Idle;
-                mv.streamRingBuffer = nullptr;
-                if (vIdx < sharedVoiceStates.size()) {
-                    sharedVoiceStates[vIdx].store(static_cast<uint8_t>(VoiceState::Retired),
-                                                  std::memory_order_release);
-                }
+
+                mv.streamFracPos += rateRatio;
             }
             continue;
         }

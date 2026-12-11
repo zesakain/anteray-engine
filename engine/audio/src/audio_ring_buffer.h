@@ -34,6 +34,7 @@ public:
         writeFrame_.store(0ULL, std::memory_order_relaxed);
         readFrame_.store(0ULL, std::memory_order_relaxed);
         pendingFlushTargetFrame_.store(0ULL, std::memory_order_relaxed);
+        flushEpoch_.store(0U, std::memory_order_relaxed);
         underrunCount_.store(0ULL, std::memory_order_relaxed);
         endOfStream_.store(false, std::memory_order_relaxed);
     }
@@ -44,7 +45,12 @@ public:
     void requestConsumerFlushToWriteCursor() noexcept {
         const uint64_t w = writeFrame_.load(std::memory_order_relaxed);
         pendingFlushTargetFrame_.store(w, std::memory_order_release);
+        flushEpoch_.fetch_add(1U, std::memory_order_release);
         endOfStream_.store(false, std::memory_order_release);
+    }
+
+    [[nodiscard]] uint32_t getFlushEpoch() const noexcept {
+        return flushEpoch_.load(std::memory_order_acquire);
     }
 
     [[nodiscard]] uint32_t getCapacityFrames() const noexcept { return capacityFrames_; }
@@ -156,6 +162,7 @@ private:
     alignas(64) std::atomic<uint64_t> writeFrame_{0};
     alignas(64) std::atomic<uint64_t> readFrame_{0};
     alignas(64) std::atomic<uint64_t> pendingFlushTargetFrame_{0};
+    std::atomic<uint32_t> flushEpoch_{0};
     std::atomic<uint64_t> underrunCount_{0};
     std::atomic<bool> endOfStream_{false};
 };
