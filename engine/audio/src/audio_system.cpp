@@ -1560,9 +1560,20 @@ AudioCacheStats AudioSystem::getCacheStats() const noexcept {
 }
 
 void AudioSystem::bindJobSystem(JobSystem* jobSystem) noexcept {
-    if (impl_ != nullptr) {
-        impl_->jobSystem = jobSystem;
+    if (impl_ == nullptr || impl_->jobSystem == jobSystem) {
+        return;
     }
+    if (impl_->jobSystem != nullptr) {
+        for (auto& s : impl_->streams) {
+            if (s != nullptr && s->activeJob.isValid()) {
+                (void)impl_->jobSystem->wait(s->activeJob);
+                (void)impl_->jobSystem->reclaim(s->activeJob);
+                s->activeJob = JobHandle::invalid();
+                s->jobInFlight.store(false, std::memory_order_release);
+            }
+        }
+    }
+    impl_->jobSystem = jobSystem;
 }
 
 Result<AudioStreamHandle> AudioSystem::createStream(const AudioStreamDesc& desc) {
