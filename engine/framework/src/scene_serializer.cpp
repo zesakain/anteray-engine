@@ -6,6 +6,7 @@
 
 #include "core/json.h"
 #include "core/log.h"
+#include "framework/audio_components.h"
 #include "framework/character_animation.h"
 #include "framework/character_components.h"
 #include "framework/third_person_camera.h"
@@ -113,6 +114,16 @@ struct StagedCharacterAnimation {
     bool present{false};
 };
 
+struct StagedAudioListener {
+    AudioListenerComponent listener{};
+    bool present{false};
+};
+
+struct StagedAudioSource {
+    AudioSourceComponent source{};
+    bool present{false};
+};
+
 struct StagedEntity {
     uint64_t stableId{0};
     uint64_t parentStableId{0};
@@ -134,6 +145,8 @@ struct StagedEntity {
     StagedCharacterState characterState{};
     StagedThirdPersonCamera thirdPersonCamera{};
     StagedCharacterAnimation characterAnimation{};
+    StagedAudioListener audioListener{};
+    StagedAudioSource audioSource{};
 };
 
 const char* motionTypeToString(physics::MotionType type) noexcept {
@@ -633,6 +646,35 @@ Result<std::string> SceneSerializer::serializeToString(
             compsObj.set("CharacterAnimation", std::move(caObj));
         }
 
+        // 17. AudioListenerComponent
+        if (const auto* al = world.getComponent<AudioListenerComponent>(h)) {
+            JsonValue alObj = JsonValue::makeObject();
+            alObj.set("active", al->active);
+            alObj.set("priority", static_cast<int64_t>(al->priority));
+            alObj.set("estimateVelocity", al->estimateVelocity);
+            compsObj.set("AudioListener", std::move(alObj));
+        }
+
+        // 18. AudioSourceComponent
+        if (const auto* as = world.getComponent<AudioSourceComponent>(h)) {
+            JsonValue asObj = JsonValue::makeObject();
+            asObj.set("clipPath", std::string(as->clipPath.data()));
+            asObj.set("busName", std::string(as->busName.data()));
+            asObj.set("volume", as->volume);
+            asObj.set("pitch", as->pitch);
+            asObj.set("loop", as->loop);
+            asObj.set("playOnStart", as->playOnStart);
+            asObj.set("spatialized", as->spatialized);
+            asObj.set("attenuationModel", static_cast<int64_t>(as->attenuationModel));
+            asObj.set("referenceDistanceMeters", as->referenceDistanceMeters);
+            asObj.set("maxDistanceMeters", as->maxDistanceMeters);
+            asObj.set("rolloffFactor", as->rolloffFactor);
+            asObj.set("dopplerEnabled", as->dopplerEnabled);
+            asObj.set("dopplerFactor", as->dopplerFactor);
+            asObj.set("enabled", as->enabled);
+            compsObj.set("AudioSource", std::move(asObj));
+        }
+
         entObj.set("components", std::move(compsObj));
         entityArray.pushBack(std::move(entObj));
     }
@@ -1111,6 +1153,36 @@ Result<DeserializationResult> SceneSerializer::deserializeFromString(world::Worl
                         compData.getFloat("blendDurationSeconds", ca.blendDurationSeconds);
                     ca.landingDurationSeconds =
                         compData.getFloat("landingDurationSeconds", ca.landingDurationSeconds);
+                } else if (compName == "AudioListener") {
+                    staged.audioListener.present = true;
+                    auto& al = staged.audioListener.listener;
+                    al.active = compData.getBool("active", al.active);
+                    al.priority = static_cast<int32_t>(
+                        compData.getInt64("priority", static_cast<int64_t>(al.priority)));
+                    al.estimateVelocity = compData.getBool("estimateVelocity", al.estimateVelocity);
+                } else if (compName == "AudioSource") {
+                    staged.audioSource.present = true;
+                    auto& as = staged.audioSource.source;
+                    as.setClipPath(compData.getString("clipPath", ""));
+                    as.setBusName(compData.getString("busName", ""));
+                    as.volume = compData.getFloat("volume", as.volume);
+                    as.pitch = compData.getFloat("pitch", as.pitch);
+                    as.loop = compData.getBool("loop", as.loop);
+                    as.playOnStart = compData.getBool("playOnStart", as.playOnStart);
+                    as.spatialized = compData.getBool("spatialized", as.spatialized);
+                    const int64_t atten = compData.getInt64(
+                        "attenuationModel", static_cast<int64_t>(as.attenuationModel));
+                    if (atten >= 0 && atten <= 2) {
+                        as.attenuationModel = static_cast<audio::AttenuationModel>(atten);
+                    }
+                    as.referenceDistanceMeters =
+                        compData.getFloat("referenceDistanceMeters", as.referenceDistanceMeters);
+                    as.maxDistanceMeters =
+                        compData.getFloat("maxDistanceMeters", as.maxDistanceMeters);
+                    as.rolloffFactor = compData.getFloat("rolloffFactor", as.rolloffFactor);
+                    as.dopplerEnabled = compData.getBool("dopplerEnabled", as.dopplerEnabled);
+                    as.dopplerFactor = compData.getFloat("dopplerFactor", as.dopplerFactor);
+                    as.enabled = compData.getBool("enabled", as.enabled);
                 } else {
                     warnings.push_back("Unknown component '" + compName + "' skipped on entity " +
                                        std::to_string(stableId));
@@ -1237,6 +1309,14 @@ Result<DeserializationResult> SceneSerializer::deserializeFromString(world::Worl
 
         if (staged.characterAnimation.present) {
             world.setComponent(h, staged.characterAnimation.anim);
+        }
+
+        if (staged.audioListener.present) {
+            world.setComponent(h, staged.audioListener.listener);
+        }
+
+        if (staged.audioSource.present) {
+            world.setComponent(h, staged.audioSource.source);
         }
     }
 
