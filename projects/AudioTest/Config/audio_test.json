@@ -1,0 +1,7 @@
+{
+  "defaultBackend": "auto",
+  "sampleRateHz": 48000,
+  "channels": 2,
+  "bufferFrames": 512,
+  "maxVoices": 64
+}
