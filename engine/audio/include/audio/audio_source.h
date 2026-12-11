@@ -15,6 +15,7 @@
 
 #pragma once
 
+#include "audio/audio_bus.h"
 #include "audio/audio_clip.h"
 #include "audio/audio_spatial.h"
 #include "audio/audio_voice.h"
@@ -71,6 +72,10 @@ public:
     /// Enables or disables looping.
     void setLooping(bool loop) noexcept;
 
+    /// Routes this source to an audio bus (defaults to Master if invalid/default handle).
+    void setBus(AudioBusHandle bus) noexcept;
+    [[nodiscard]] AudioBusHandle getBus() const noexcept { return bus_; }
+
     /// Configures 3D spatialization, attenuation, and Doppler parameters.
     void setSpatialConfig(const SpatialSourceConfig& spatial) noexcept;
     void setSpatialized(bool enabled) noexcept;
@@ -97,6 +102,7 @@ private:
     AudioSystem* audioSystem_{nullptr};
     AudioClipHandle clip_{};
     AudioVoiceHandle activeVoice_{};
+    AudioBusHandle bus_{};
     float volume_{1.0F};
     float pitch_{1.0F};
     bool loop_{false};

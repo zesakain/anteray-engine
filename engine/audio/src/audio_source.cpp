@@ -72,7 +72,7 @@ Result<void> AudioSource::play() {
         activeVoice_ = {};
     }
 
-    auto voiceRes = audioSystem_->playClip(clip_, volume_, pitch_, loop_);
+    auto voiceRes = audioSystem_->playClip(clip_, volume_, pitch_, loop_, bus_);
     if (!voiceRes.hasValue()) {
         state_ = PlaybackState::Stopped;
         return voiceRes.error();
@@ -152,6 +152,13 @@ void AudioSource::setLooping(bool loop) noexcept {
     loop_ = loop;
     if (audioSystem_ != nullptr && audioSystem_->isInitialized() && activeVoice_.isValid()) {
         (void)audioSystem_->setVoiceLooping(activeVoice_, loop_);
+    }
+}
+
+void AudioSource::setBus(AudioBusHandle bus) noexcept {
+    bus_ = bus;
+    if (audioSystem_ != nullptr && audioSystem_->isInitialized() && activeVoice_.isValid()) {
+        (void)audioSystem_->setVoiceBus(activeVoice_, bus_);
     }
 }
 

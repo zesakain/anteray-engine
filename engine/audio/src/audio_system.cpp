@@ -1,5 +1,5 @@
 /// @file audio_system.cpp
-/// @brief Authoritative engine AudioSystem lifecycle, clip registry, command queue, and voice pool.
+/// @brief Authoritative engine AudioSystem lifecycle, clip registry, mixer buses, and voice pool.
 
 #include "audio/audio_system.h"
 
@@ -9,8 +9,10 @@
 #include "core/slot_map.h"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cstddef>
+#include <cstring>
 #include <vector>
 
 namespace eng::audio {
@@ -60,8 +62,21 @@ struct AudioClipSlot {
 
 struct VoiceSlotMeta {
     uint32_t generation{1};
+    uint32_t busIndex{0};
     AudioClipHandle clipHandle{};
     std::atomic<uint32_t>* clipRefCount{nullptr};
+};
+
+struct BusSlotMeta {
+    uint32_t generation{1};
+    uint32_t parentIndex{0};
+    float gain{1.0F};
+    bool allocated{false};
+    bool muted{false};
+    bool solo{false};
+    bool active{true};
+    std::array<char, 64> name{};
+    std::array<AudioEffectParams, kMaxEffectsPerBus> effects{};
 };
 
 } // namespace
@@ -74,6 +89,10 @@ struct AudioSystem::Impl {
     std::vector<VoiceSlotMeta> voiceMeta{};
     std::vector<std::atomic<uint8_t>> sharedVoiceStates{};
     std::vector<MixVoiceState> mixVoices{};
+
+    std::array<BusSlotMeta, kMaxAudioBuses> busMeta{};
+    std::vector<MixBusState> mixBuses{};
+
     AudioCommandQueue<512> commandQueue{};
 
     float mainThreadMasterVolume{1.0F};
@@ -89,7 +108,7 @@ struct AudioSystem::Impl {
         }
         auto* self = static_cast<Impl*>(userData);
         self->callbackCount.fetch_add(1U, std::memory_order_relaxed);
-        mixAudioBlock(self->commandQueue, self->mixVoices, self->sharedVoiceStates,
+        mixAudioBlock(self->commandQueue, self->mixVoices, self->mixBuses, self->sharedVoiceStates,
                       self->audioThreadMasterVolume, self->outputSampleRateHz, outSamples,
                       frameCount, channels);
     }
@@ -107,12 +126,29 @@ struct AudioSystem::Impl {
             s.store(static_cast<uint8_t>(VoiceState::Idle), std::memory_order_relaxed);
         }
         mixVoices = std::vector<MixVoiceState>(maxVoices);
+
+        for (auto& b : busMeta) {
+            b = BusSlotMeta{};
+        }
+        // Index 0 is always the built-in Master bus.
+        busMeta[0].allocated = true;
+        busMeta[0].generation = 1U;
+        busMeta[0].parentIndex = 0U;
+        busMeta[0].gain = 1.0F;
+        busMeta[0].active = true;
+        std::snprintf(busMeta[0].name.data(), busMeta[0].name.size(), "Master");
+
+        mixBuses = std::vector<MixBusState>(kMaxAudioBuses);
+        mixBuses[0].audible = true;
+        mixBuses[0].gain = 1.0F;
+
         commandQueue.reset();
 
         mainThreadMasterVolume = 1.0F;
         audioThreadMasterVolume = 1.0F;
         outputSampleRateHz = sampleRateHz;
         callbackCount.store(0U, std::memory_order_relaxed);
+        activeListener = AudioListener{};
     }
 
     void reset() noexcept {
@@ -126,6 +162,10 @@ struct AudioSystem::Impl {
                                        std::memory_order_release);
         }
         commandQueue.reset();
+        mixBuses.clear();
+        for (auto& b : busMeta) {
+            b = BusSlotMeta{};
+        }
         mixVoices.clear();
         sharedVoiceStates.clear();
         voiceMeta.clear();
@@ -153,6 +193,109 @@ struct AudioSystem::Impl {
         return true;
     }
 
+    [[nodiscard]] bool resolveBus(AudioBusHandle handle, uint32_t& outIndex) const noexcept {
+        if (!handle.isValid() || handle.index >= kMaxAudioBuses) {
+            return false;
+        }
+        const BusSlotMeta& b = busMeta[handle.index];
+        if (!b.allocated || b.generation != handle.generation) {
+            return false;
+        }
+        outIndex = handle.index;
+        return true;
+    }
+
+    [[nodiscard]] bool wouldCreateBusCycle(uint32_t childIdx,
+                                           uint32_t proposedParentIdx) const noexcept {
+        if (childIdx == 0U || childIdx == proposedParentIdx) {
+            return true;
+        }
+        uint32_t curr = proposedParentIdx;
+        for (uint32_t step = 0; step < kMaxAudioBuses; ++step) {
+            if (curr == childIdx) {
+                return true;
+            }
+            if (curr == 0U || curr >= kMaxAudioBuses || !busMeta[curr].allocated) {
+                return false;
+            }
+            curr = busMeta[curr].parentIndex;
+        }
+        return true;
+    }
+
+    [[nodiscard]] uint32_t computeBusDepth(uint32_t idx) const noexcept {
+        if (idx == 0U || idx >= kMaxAudioBuses || !busMeta[idx].allocated) {
+            return 0U;
+        }
+        uint32_t depth = 0U;
+        uint32_t curr = idx;
+        while (curr != 0U && depth < kMaxAudioBuses) {
+            ++depth;
+            curr = busMeta[curr].parentIndex;
+        }
+        return depth;
+    }
+
+    [[nodiscard]] bool isBusInSoloPath(uint32_t idx) const noexcept {
+        if (busMeta[idx].solo) {
+            return true;
+        }
+        // Ancestor solo check
+        uint32_t curr = busMeta[idx].parentIndex;
+        for (uint32_t step = 0; step < kMaxAudioBuses && curr != 0U; ++step) {
+            if (busMeta[curr].allocated && busMeta[curr].solo) {
+                return true;
+            }
+            curr = busMeta[curr].parentIndex;
+        }
+        // Descendant solo check
+        for (uint32_t c = 1U; c < kMaxAudioBuses; ++c) {
+            if (!busMeta[c].allocated || !busMeta[c].solo) {
+                continue;
+            }
+            uint32_t p = busMeta[c].parentIndex;
+            for (uint32_t step = 0; step < kMaxAudioBuses && p != 0U; ++step) {
+                if (p == idx) {
+                    return true;
+                }
+                p = busMeta[p].parentIndex;
+            }
+        }
+        return false;
+    }
+
+    void syncBusesToAudioThread() noexcept {
+        bool anySolo = false;
+        for (uint32_t i = 1U; i < kMaxAudioBuses; ++i) {
+            if (busMeta[i].allocated && busMeta[i].solo) {
+                anySolo = true;
+                break;
+            }
+        }
+
+        for (uint32_t i = 0U; i < kMaxAudioBuses; ++i) {
+            const BusSlotMeta& b = busMeta[i];
+            bool audible = false;
+            if (b.allocated && b.active && !b.muted) {
+                if (i == 0U) {
+                    audible = true;
+                } else {
+                    audible = !anySolo || isBusInSoloPath(i);
+                }
+            }
+            const uint32_t depth = computeBusDepth(i);
+            (void)commandQueue.tryPush(AudioCommand{
+                .type = AudioCommandType::ConfigureBus,
+                .slotIndex = i,
+                .generation = b.generation,
+                .floatArg = b.gain,
+                .u32Arg = b.parentIndex,
+                .u32Arg2 = depth,
+                .boolArg = audible,
+            });
+        }
+    }
+
     void releaseVoiceSlot(uint32_t idx) noexcept {
         VoiceSlotMeta& meta = voiceMeta[idx];
         if (meta.clipRefCount != nullptr) {
@@ -160,6 +303,7 @@ struct AudioSystem::Impl {
             meta.clipRefCount = nullptr;
         }
         meta.clipHandle = {};
+        meta.busIndex = 0U;
         sharedVoiceStates[idx].store(static_cast<uint8_t>(VoiceState::Idle),
                                      std::memory_order_release);
         ++meta.generation;
@@ -409,7 +553,7 @@ AudioClipInfo AudioSystem::getClipInfo(AudioClipHandle handle) const noexcept {
 }
 
 Result<AudioVoiceHandle> AudioSystem::playClip(AudioClipHandle clip, float volume, float pitch,
-                                               bool loop) {
+                                               bool loop, AudioBusHandle bus) {
     if (!isInitialized() || impl_ == nullptr || impl_->clips == nullptr) {
         return Error{.code = ErrorCode::InvalidState,
                      .message = "Cannot play clip when AudioSystem is not initialized"};
@@ -418,6 +562,14 @@ Result<AudioVoiceHandle> AudioSystem::playClip(AudioClipHandle clip, float volum
     if (clipSlot == nullptr || clipSlot->pendingDestroy || !clipSlot->clip.isValid()) {
         return Error{.code = ErrorCode::InvalidArgument,
                      .message = "AudioSystem::playClip received invalid or destroyed clip handle"};
+    }
+
+    uint32_t busIndex = 0U;
+    if (bus.isValid()) {
+        if (!impl_->resolveBus(bus, busIndex)) {
+            return Error{.code = ErrorCode::HandleResolutionFailed,
+                         .message = "Invalid or stale AudioBusHandle"};
+        }
     }
 
     impl_->reclaimCompletedAndRetired();
@@ -429,6 +581,7 @@ Result<AudioVoiceHandle> AudioSystem::playClip(AudioClipHandle clip, float volum
             VoiceSlotMeta& meta = impl_->voiceMeta[i];
             clipSlot->activeVoiceRefCount.fetch_add(1U, std::memory_order_acq_rel);
             meta.clipHandle = clip;
+            meta.busIndex = busIndex;
             meta.clipRefCount = &clipSlot->activeVoiceRefCount;
             impl_->sharedVoiceStates[i].store(static_cast<uint8_t>(VoiceState::Playing),
                                               std::memory_order_release);
@@ -440,6 +593,7 @@ Result<AudioVoiceHandle> AudioSystem::playClip(AudioClipHandle clip, float volum
                 .clipPtr = &clipSlot->clip,
                 .floatArg = std::clamp(volume, 0.0F, 4.0F),
                 .floatArg2 = std::clamp(pitch, 0.1F, 4.0F),
+                .u32Arg = busIndex,
                 .boolArg = loop,
             };
             if (!impl_->commandQueue.tryPush(cmd)) {
@@ -603,6 +757,7 @@ void AudioSystem::setMasterVolume(float volume) noexcept {
     if (impl_ != nullptr) {
         const float clamped = std::clamp(volume, 0.0F, 4.0F);
         impl_->mainThreadMasterVolume = clamped;
+        impl_->busMeta[0].gain = clamped;
         (void)impl_->commandQueue.tryPush(AudioCommand{
             .type = AudioCommandType::SetMasterVolume,
             .floatArg = clamped,
@@ -661,6 +816,342 @@ Result<void> AudioSystem::setVoiceSpatialParams(AudioVoiceHandle voice, float le
             .floatArg = std::clamp(leftGain, 0.0F, 4.0F),
             .floatArg2 = std::clamp(rightGain, 0.0F, 4.0F),
             .floatArg3 = std::clamp(dopplerPitchScale, 0.25F, 4.0F),
+        })) {
+        return Error{.code = ErrorCode::OutOfMemory, .message = "Audio command queue overflow"};
+    }
+    return Result<void>::success();
+}
+
+AudioBusHandle AudioSystem::getMasterBus() const noexcept {
+    if (!isInitialized() || impl_ == nullptr || !impl_->busMeta[0].allocated) {
+        return AudioBusHandle{};
+    }
+    return AudioBusHandle{0U, impl_->busMeta[0].generation};
+}
+
+Result<AudioBusHandle> AudioSystem::createBus(std::string_view name, AudioBusHandle parent) {
+    if (!isInitialized() || impl_ == nullptr) {
+        return Error{.code = ErrorCode::InvalidState, .message = "AudioSystem is not initialized"};
+    }
+    uint32_t parentIdx = 0U;
+    if (parent.isValid() && !impl_->resolveBus(parent, parentIdx)) {
+        return Error{.code = ErrorCode::HandleResolutionFailed,
+                     .message = "Invalid or stale parent AudioBusHandle"};
+    }
+
+    for (uint32_t i = 1U; i < kMaxAudioBuses; ++i) {
+        BusSlotMeta& b = impl_->busMeta[i];
+        if (!b.allocated) {
+            b.allocated = true;
+            b.parentIndex = parentIdx;
+            b.gain = 1.0F;
+            b.muted = false;
+            b.solo = false;
+            b.active = true;
+            b.effects = {};
+            const size_t copyLen = std::min(name.size(), b.name.size() - 1U);
+            if (copyLen > 0U) {
+                std::memcpy(b.name.data(), name.data(), copyLen);
+            }
+            b.name[copyLen] = '\0';
+
+            impl_->syncBusesToAudioThread();
+            return AudioBusHandle{i, b.generation};
+        }
+    }
+
+    return Error{.code = ErrorCode::OutOfMemory, .message = "Audio bus capacity exhausted"};
+}
+
+Result<void> AudioSystem::destroyBus(AudioBusHandle bus) noexcept {
+    if (!isInitialized() || impl_ == nullptr) {
+        return Error{.code = ErrorCode::InvalidState, .message = "AudioSystem is not initialized"};
+    }
+    uint32_t idx = 0U;
+    if (!impl_->resolveBus(bus, idx)) {
+        return Error{.code = ErrorCode::HandleResolutionFailed,
+                     .message = "Invalid or stale AudioBusHandle"};
+    }
+    if (idx == 0U) {
+        return Error{.code = ErrorCode::InvalidArgument,
+                     .message = "Cannot destroy the built-in Master audio bus"};
+    }
+
+    const uint32_t fallbackParent = impl_->busMeta[idx].parentIndex;
+
+    // Reroute any child buses to fallbackParent
+    for (uint32_t i = 1U; i < kMaxAudioBuses; ++i) {
+        if (impl_->busMeta[i].allocated && impl_->busMeta[i].parentIndex == idx) {
+            impl_->busMeta[i].parentIndex = fallbackParent;
+        }
+    }
+
+    // Reroute any active voices to fallbackParent
+    for (uint32_t v = 0U; v < static_cast<uint32_t>(impl_->voiceMeta.size()); ++v) {
+        const auto s =
+            static_cast<VoiceState>(impl_->sharedVoiceStates[v].load(std::memory_order_acquire));
+        if ((s == VoiceState::Playing || s == VoiceState::Paused) &&
+            impl_->voiceMeta[v].busIndex == idx) {
+            impl_->voiceMeta[v].busIndex = fallbackParent;
+            (void)impl_->commandQueue.tryPush(AudioCommand{
+                .type = AudioCommandType::SetVoiceBus,
+                .slotIndex = v,
+                .generation = impl_->voiceMeta[v].generation,
+                .u32Arg = fallbackParent,
+            });
+        }
+    }
+
+    // Clear effects on destroyed bus slot
+    for (uint32_t e = 0U; e < kMaxEffectsPerBus; ++e) {
+        (void)impl_->commandQueue.tryPush(AudioCommand{
+            .type = AudioCommandType::SetBusEffect,
+            .slotIndex = idx,
+            .u32Arg = e,
+            .boolArg = false,
+            .effectType = AudioEffectType::None,
+        });
+    }
+
+    BusSlotMeta& b = impl_->busMeta[idx];
+    b.allocated = false;
+    b.muted = false;
+    b.solo = false;
+    b.active = false;
+    b.effects = {};
+    ++b.generation;
+    if (b.generation == 0U) {
+        b.generation = 1U;
+    }
+
+    impl_->syncBusesToAudioThread();
+    return Result<void>::success();
+}
+
+Result<void> AudioSystem::setBusParent(AudioBusHandle bus, AudioBusHandle parent) noexcept {
+    if (!isInitialized() || impl_ == nullptr) {
+        return Error{.code = ErrorCode::InvalidState, .message = "AudioSystem is not initialized"};
+    }
+    uint32_t busIdx = 0U;
+    if (!impl_->resolveBus(bus, busIdx)) {
+        return Error{.code = ErrorCode::HandleResolutionFailed,
+                     .message = "Invalid or stale AudioBusHandle"};
+    }
+    if (busIdx == 0U) {
+        return Error{.code = ErrorCode::InvalidArgument,
+                     .message = "Master bus cannot have a parent"};
+    }
+    uint32_t parentIdx = 0U;
+    if (parent.isValid() && !impl_->resolveBus(parent, parentIdx)) {
+        return Error{.code = ErrorCode::HandleResolutionFailed,
+                     .message = "Invalid or stale parent AudioBusHandle"};
+    }
+    if (impl_->wouldCreateBusCycle(busIdx, parentIdx)) {
+        return Error{.code = ErrorCode::InvalidArgument, .message = "Bus routing cycle detected"};
+    }
+
+    impl_->busMeta[busIdx].parentIndex = parentIdx;
+    impl_->syncBusesToAudioThread();
+    return Result<void>::success();
+}
+
+Result<void> AudioSystem::setBusGain(AudioBusHandle bus, float gain) noexcept {
+    if (!isInitialized() || impl_ == nullptr) {
+        return Error{.code = ErrorCode::InvalidState, .message = "AudioSystem is not initialized"};
+    }
+    uint32_t idx = 0U;
+    if (!impl_->resolveBus(bus, idx)) {
+        return Error{.code = ErrorCode::HandleResolutionFailed,
+                     .message = "Invalid or stale AudioBusHandle"};
+    }
+    const float clamped = std::clamp(gain, 0.0F, 4.0F);
+    impl_->busMeta[idx].gain = clamped;
+    if (idx == 0U) {
+        impl_->mainThreadMasterVolume = clamped;
+    }
+    impl_->syncBusesToAudioThread();
+    return Result<void>::success();
+}
+
+Result<void> AudioSystem::setBusMuted(AudioBusHandle bus, bool muted) noexcept {
+    if (!isInitialized() || impl_ == nullptr) {
+        return Error{.code = ErrorCode::InvalidState, .message = "AudioSystem is not initialized"};
+    }
+    uint32_t idx = 0U;
+    if (!impl_->resolveBus(bus, idx)) {
+        return Error{.code = ErrorCode::HandleResolutionFailed,
+                     .message = "Invalid or stale AudioBusHandle"};
+    }
+    impl_->busMeta[idx].muted = muted;
+    impl_->syncBusesToAudioThread();
+    return Result<void>::success();
+}
+
+Result<void> AudioSystem::setBusSolo(AudioBusHandle bus, bool solo) noexcept {
+    if (!isInitialized() || impl_ == nullptr) {
+        return Error{.code = ErrorCode::InvalidState, .message = "AudioSystem is not initialized"};
+    }
+    uint32_t idx = 0U;
+    if (!impl_->resolveBus(bus, idx)) {
+        return Error{.code = ErrorCode::HandleResolutionFailed,
+                     .message = "Invalid or stale AudioBusHandle"};
+    }
+    impl_->busMeta[idx].solo = solo;
+    impl_->syncBusesToAudioThread();
+    return Result<void>::success();
+}
+
+Result<void> AudioSystem::setBusActive(AudioBusHandle bus, bool active) noexcept {
+    if (!isInitialized() || impl_ == nullptr) {
+        return Error{.code = ErrorCode::InvalidState, .message = "AudioSystem is not initialized"};
+    }
+    uint32_t idx = 0U;
+    if (!impl_->resolveBus(bus, idx)) {
+        return Error{.code = ErrorCode::HandleResolutionFailed,
+                     .message = "Invalid or stale AudioBusHandle"};
+    }
+    impl_->busMeta[idx].active = active;
+    impl_->syncBusesToAudioThread();
+    return Result<void>::success();
+}
+
+AudioBusInfo AudioSystem::getBusInfo(AudioBusHandle bus) const noexcept {
+    if (!isInitialized() || impl_ == nullptr) {
+        return AudioBusInfo{};
+    }
+    uint32_t idx = 0U;
+    if (!impl_->resolveBus(bus, idx)) {
+        return AudioBusInfo{};
+    }
+    const BusSlotMeta& b = impl_->busMeta[idx];
+    AudioBusHandle parentHandle{};
+    if (idx != 0U) {
+        parentHandle = AudioBusHandle{b.parentIndex, impl_->busMeta[b.parentIndex].generation};
+    }
+    return AudioBusInfo{
+        .gain = b.gain,
+        .muted = b.muted,
+        .solo = b.solo,
+        .active = b.active,
+        .valid = true,
+        .parentBus = parentHandle,
+    };
+}
+
+bool AudioSystem::isBusValid(AudioBusHandle bus) const noexcept {
+    if (!isInitialized() || impl_ == nullptr) {
+        return false;
+    }
+    uint32_t idx = 0U;
+    return impl_->resolveBus(bus, idx);
+}
+
+Result<void> AudioSystem::setVoiceBus(AudioVoiceHandle voice, AudioBusHandle bus) {
+    if (!isInitialized() || impl_ == nullptr) {
+        return Error{.code = ErrorCode::InvalidState, .message = "AudioSystem is not initialized"};
+    }
+    uint32_t voiceIdx = 0U;
+    if (!impl_->resolveVoice(voice, voiceIdx)) {
+        return Error{.code = ErrorCode::HandleResolutionFailed,
+                     .message = "Invalid or stale AudioVoiceHandle"};
+    }
+    uint32_t busIdx = 0U;
+    if (bus.isValid() && !impl_->resolveBus(bus, busIdx)) {
+        return Error{.code = ErrorCode::HandleResolutionFailed,
+                     .message = "Invalid or stale AudioBusHandle"};
+    }
+    impl_->voiceMeta[voiceIdx].busIndex = busIdx;
+    if (!impl_->commandQueue.tryPush(AudioCommand{
+            .type = AudioCommandType::SetVoiceBus,
+            .slotIndex = voiceIdx,
+            .generation = voice.generation,
+            .u32Arg = busIdx,
+        })) {
+        return Error{.code = ErrorCode::OutOfMemory, .message = "Audio command queue overflow"};
+    }
+    return Result<void>::success();
+}
+
+Result<uint32_t> AudioSystem::addBusEffect(AudioBusHandle bus, const AudioEffectParams& params) {
+    if (!isInitialized() || impl_ == nullptr) {
+        return Error{.code = ErrorCode::InvalidState, .message = "AudioSystem is not initialized"};
+    }
+    uint32_t idx = 0U;
+    if (!impl_->resolveBus(bus, idx)) {
+        return Error{.code = ErrorCode::HandleResolutionFailed,
+                     .message = "Invalid or stale AudioBusHandle"};
+    }
+    const AudioEffectParams clean = params.sanitized();
+    for (uint32_t slot = 0U; slot < kMaxEffectsPerBus; ++slot) {
+        if (impl_->busMeta[idx].effects[slot].type == AudioEffectType::None) {
+            impl_->busMeta[idx].effects[slot] = clean;
+            if (!impl_->commandQueue.tryPush(AudioCommand{
+                    .type = AudioCommandType::SetBusEffect,
+                    .slotIndex = idx,
+                    .floatArg = clean.gain,
+                    .floatArg2 = clean.cutoffHz,
+                    .u32Arg = slot,
+                    .boolArg = clean.enabled,
+                    .effectType = clean.type,
+                })) {
+                impl_->busMeta[idx].effects[slot] = {};
+                return Error{.code = ErrorCode::OutOfMemory,
+                             .message = "Audio command queue overflow"};
+            }
+            return slot;
+        }
+    }
+    return Error{.code = ErrorCode::OutOfMemory, .message = "Audio bus effect slots exhausted"};
+}
+
+Result<void> AudioSystem::setBusEffectParams(AudioBusHandle bus, uint32_t slotIndex,
+                                             const AudioEffectParams& params) {
+    if (!isInitialized() || impl_ == nullptr) {
+        return Error{.code = ErrorCode::InvalidState, .message = "AudioSystem is not initialized"};
+    }
+    uint32_t idx = 0U;
+    if (!impl_->resolveBus(bus, idx)) {
+        return Error{.code = ErrorCode::HandleResolutionFailed,
+                     .message = "Invalid or stale AudioBusHandle"};
+    }
+    if (slotIndex >= kMaxEffectsPerBus) {
+        return Error{.code = ErrorCode::OutOfBounds, .message = "Effect slot index out of bounds"};
+    }
+    const AudioEffectParams clean = params.sanitized();
+    impl_->busMeta[idx].effects[slotIndex] = clean;
+    if (!impl_->commandQueue.tryPush(AudioCommand{
+            .type = AudioCommandType::SetBusEffect,
+            .slotIndex = idx,
+            .floatArg = clean.gain,
+            .floatArg2 = clean.cutoffHz,
+            .u32Arg = slotIndex,
+            .boolArg = clean.enabled,
+            .effectType = clean.type,
+        })) {
+        return Error{.code = ErrorCode::OutOfMemory, .message = "Audio command queue overflow"};
+    }
+    return Result<void>::success();
+}
+
+Result<void> AudioSystem::removeBusEffect(AudioBusHandle bus, uint32_t slotIndex) {
+    if (!isInitialized() || impl_ == nullptr) {
+        return Error{.code = ErrorCode::InvalidState, .message = "AudioSystem is not initialized"};
+    }
+    uint32_t idx = 0U;
+    if (!impl_->resolveBus(bus, idx)) {
+        return Error{.code = ErrorCode::HandleResolutionFailed,
+                     .message = "Invalid or stale AudioBusHandle"};
+    }
+    if (slotIndex >= kMaxEffectsPerBus) {
+        return Error{.code = ErrorCode::OutOfBounds, .message = "Effect slot index out of bounds"};
+    }
+    impl_->busMeta[idx].effects[slotIndex] = AudioEffectParams{};
+    if (!impl_->commandQueue.tryPush(AudioCommand{
+            .type = AudioCommandType::SetBusEffect,
+            .slotIndex = idx,
+            .u32Arg = slotIndex,
+            .boolArg = false,
+            .effectType = AudioEffectType::None,
         })) {
         return Error{.code = ErrorCode::OutOfMemory, .message = "Audio command queue overflow"};
     }

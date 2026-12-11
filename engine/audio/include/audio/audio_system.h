@@ -18,7 +18,9 @@
 #pragma once
 
 #include "audio/audio_backend.h"
+#include "audio/audio_bus.h"
 #include "audio/audio_clip.h"
+#include "audio/audio_effect.h"
 #include "audio/audio_spatial.h"
 #include "audio/audio_types.h"
 #include "audio/audio_voice.h"
@@ -88,7 +90,8 @@ public:
     /// Allocates a voice from the pre-allocated pool and starts playback of `clip`.
     /// Returns `ErrorCode::OutOfMemory` if voice capacity is exhausted (no silent stealing).
     [[nodiscard]] Result<AudioVoiceHandle> playClip(AudioClipHandle clip, float volume = 1.0F,
-                                                    float pitch = 1.0F, bool loop = false);
+                                                    float pitch = 1.0F, bool loop = false,
+                                                    AudioBusHandle bus = {});
 
     [[nodiscard]] Result<void> pauseVoice(AudioVoiceHandle voice);
     [[nodiscard]] Result<void> resumeVoice(AudioVoiceHandle voice);
@@ -114,6 +117,45 @@ public:
     /// Updates spatial channel gains and Doppler pitch for an active voice via the SPSC queue.
     [[nodiscard]] Result<void> setVoiceSpatialParams(AudioVoiceHandle voice, float leftGain,
                                                      float rightGain, float dopplerPitchScale);
+
+    // -------------------------------------------------------------------------
+    // Audio Mixer: Buses, Routing & Effects (Milestone 13D)
+    // -------------------------------------------------------------------------
+
+    /// Returns the built-in Master bus handle (always valid while AudioSystem is initialized).
+    [[nodiscard]] AudioBusHandle getMasterBus() const noexcept;
+
+    /// Creates a user-defined audio bus routed to `parent` (defaults to Master if invalid).
+    [[nodiscard]] Result<AudioBusHandle> createBus(std::string_view name,
+                                                   AudioBusHandle parent = {});
+
+    /// Destroys a user-defined bus, rerouting child buses and voices to its parent/Master.
+    /// Rejects destroying the Master bus with `ErrorCode::InvalidArgument`.
+    [[nodiscard]] Result<void> destroyBus(AudioBusHandle bus) noexcept;
+
+    /// Changes a bus's parent routing. Rejects self-parenting and cycles with `InvalidArgument`.
+    [[nodiscard]] Result<void> setBusParent(AudioBusHandle bus, AudioBusHandle parent) noexcept;
+
+    [[nodiscard]] Result<void> setBusGain(AudioBusHandle bus, float gain) noexcept;
+    [[nodiscard]] Result<void> setBusMuted(AudioBusHandle bus, bool muted) noexcept;
+    [[nodiscard]] Result<void> setBusSolo(AudioBusHandle bus, bool solo) noexcept;
+    [[nodiscard]] Result<void> setBusActive(AudioBusHandle bus, bool active) noexcept;
+    [[nodiscard]] AudioBusInfo getBusInfo(AudioBusHandle bus) const noexcept;
+    [[nodiscard]] bool isBusValid(AudioBusHandle bus) const noexcept;
+
+    /// Routes an active voice to `bus` (or Master if `bus` is default/invalid handle).
+    [[nodiscard]] Result<void> setVoiceBus(AudioVoiceHandle voice, AudioBusHandle bus);
+
+    /// Attaches an effect to the first free slot (`0..kMaxEffectsPerBus-1`) on `bus`.
+    [[nodiscard]] Result<uint32_t> addBusEffect(AudioBusHandle bus,
+                                                const AudioEffectParams& params);
+
+    /// Updates parameters or enabled state for an existing effect slot on `bus`.
+    [[nodiscard]] Result<void> setBusEffectParams(AudioBusHandle bus, uint32_t slotIndex,
+                                                  const AudioEffectParams& params);
+
+    /// Removes an effect from `slotIndex` on `bus`.
+    [[nodiscard]] Result<void> removeBusEffect(AudioBusHandle bus, uint32_t slotIndex);
 
     /// Deterministic offline/headless mixing helper: drains queued commands and mixes
     /// `frameCount` frames into `outSamples` (size must be >= `frameCount * channels`).
