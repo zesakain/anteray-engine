@@ -1,0 +1,26 @@
+{
+  "formatVersion": 1,
+  "metadata": {
+    "name": "MixerEffects",
+    "generator": "ANTERAY AudioTest 13H",
+    "timestamp": 1797049740
+  },
+  "entities": [
+    {
+      "id": 1,
+      "name": "Listener",
+      "components": {
+        "Transform": { "position": [0, 1.5, 0], "rotation": [0, 0, 0, 1], "scale": [1, 1, 1] },
+        "AudioListener": { "active": true, "priority": 10, "estimateVelocity": false }
+      }
+    },
+    {
+      "id": 2,
+      "name": "MixerTestController",
+      "components": {
+        "Transform": { "position": [0, 0, 0], "rotation": [0, 0, 0, 1], "scale": [1, 1, 1] },
+        "Script": { "scriptName": "projects/AudioTest/Scripts/MixerTest.lua", "enabled": true, "updateInterval": 0.0 }
+      }
+    }
+  ]
+}

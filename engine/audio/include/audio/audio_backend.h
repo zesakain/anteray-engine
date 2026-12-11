@@ -28,6 +28,15 @@
 
 namespace eng::audio {
 
+/// Real-time audio render callback invoked by the backend to fill `outSamples`.
+///
+/// Contract (Real-Time Safety):
+/// - `outSamples` is a pre-allocated interleaved Float32 buffer of `frameCount * channels` floats.
+/// - Must perform zero heap allocations, zero blocking locks, zero I/O, zero logging, and zero
+///   ECS/script calls.
+using AudioRenderCallback = void (*)(void* userData, float* outSamples, uint32_t frameCount,
+                                     uint32_t channels) noexcept;
+
 /// @class AudioBackend
 /// @brief Abstract backend interface for audio device initialization and capability reporting.
 class AudioBackend {
@@ -52,7 +61,7 @@ public:
     /// Returns accurate capabilities of this backend.
     [[nodiscard]] virtual const AudioCapabilities& getCapabilities() const noexcept = 0;
 
-    /// Returns the human-readable backend identifier (e.g. "NullAudio").
+    /// Returns the human-readable backend identifier (e.g. "NullAudio", "SDL3").
     [[nodiscard]] virtual std::string_view getBackendName() const noexcept = 0;
 
     /// Populates `outDevices` with available output devices without heap allocation.
@@ -60,6 +69,14 @@ public:
     /// @return Total number of output devices written into `outDevices` (0 in Null backend).
     [[nodiscard]] virtual uint32_t
     enumerateOutputDevices(std::span<AudioDeviceInfo> outDevices) const noexcept = 0;
+
+    /// Registers the real-time render callback invoked on the audio thread (or test harness).
+    /// Must be called before `resume()` or while initialized; passing `nullptr` clears it.
+    virtual void setRenderCallback(AudioRenderCallback callback, void* userData) noexcept = 0;
+
+    /// Polls backend-specific device hot-plug / disconnect / format-change events on main thread.
+    /// Returns true if device state changed or recovery was performed.
+    [[nodiscard]] virtual bool pollDeviceEvents() noexcept { return false; }
 
     /// Suspends hardware output (e.g. OS focus loss) without destroying persistent audio state.
     [[nodiscard]] virtual Result<void> suspend() noexcept = 0;
@@ -72,5 +89,10 @@ public:
 ///
 /// Ownership and Lifetime: Caller owns the returned `std::unique_ptr<AudioBackend>`.
 [[nodiscard]] std::unique_ptr<AudioBackend> createNullAudioBackend();
+
+/// Creates the SDL3 hardware AudioBackend instance.
+///
+/// Ownership and Lifetime: Caller owns the returned `std::unique_ptr<AudioBackend>`.
+[[nodiscard]] std::unique_ptr<AudioBackend> createSdlAudioBackend();
 
 } // namespace eng::audio

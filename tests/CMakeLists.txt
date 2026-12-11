@@ -312,6 +312,34 @@ add_executable(audio_test unit/audio/audio_test.cpp)
 target_link_libraries(audio_test PRIVATE anteray::engine_audio anteray::engine_framework)
 add_test(NAME audio_test COMMAND audio_test)
 
+add_executable(audio_playback_test unit/audio/audio_playback_test.cpp)
+target_link_libraries(audio_playback_test PRIVATE anteray::engine_audio)
+add_test(NAME audio_playback_test COMMAND audio_playback_test)
+
+add_executable(audio_spatial_test unit/audio/audio_spatial_test.cpp)
+target_link_libraries(audio_spatial_test PRIVATE anteray::engine_audio)
+add_test(NAME audio_spatial_test COMMAND audio_spatial_test)
+
+add_executable(audio_mixer_test unit/audio/audio_mixer_test.cpp)
+target_link_libraries(audio_mixer_test PRIVATE anteray::engine_audio)
+add_test(NAME audio_mixer_test COMMAND audio_mixer_test)
+
+add_executable(audio_streaming_test unit/audio/audio_streaming_test.cpp)
+target_link_libraries(audio_streaming_test PRIVATE anteray::engine_audio)
+add_test(NAME audio_streaming_test COMMAND audio_streaming_test)
+
+add_executable(audio_audit_regression_test unit/audio/audio_audit_regression_test.cpp)
+target_link_libraries(audio_audit_regression_test PRIVATE anteray::engine_audio)
+add_test(NAME audio_audit_regression_test COMMAND audio_audit_regression_test)
+
+add_executable(audio_ecs_lua_test unit/audio/audio_ecs_lua_test.cpp)
+target_link_libraries(audio_ecs_lua_test PRIVATE anteray::engine_audio anteray::engine_framework)
+add_test(NAME audio_ecs_lua_test COMMAND audio_ecs_lua_test)
+
+add_executable(audio_qa_stress_test unit/audio/audio_qa_stress_test.cpp)
+target_link_libraries(audio_qa_stress_test PRIVATE anteray::engine_audio anteray::engine_framework anteray::hub_core)
+add_test(NAME audio_qa_stress_test COMMAND audio_qa_stress_test)
+
 # Script Unit Tests
 add_executable(script_test unit/script/script_test.cpp)
 target_link_libraries(script_test PRIVATE anteray::engine_script anteray::engine_world)
@@ -341,6 +369,10 @@ if(ANTERAY_BUILD_EDITOR)
     add_executable(script_editor_test unit/editor/script_editor_test.cpp)
     target_link_libraries(script_editor_test PRIVATE anteray::editor_lib anteray::engine_framework anteray::engine_world anteray::engine_rhi)
     add_test(NAME script_editor_test COMMAND script_editor_test)
+
+    add_executable(audio_editor_test unit/editor/audio_editor_test.cpp)
+    target_link_libraries(audio_editor_test PRIVATE anteray::editor_lib anteray::engine_audio anteray::engine_framework anteray::engine_world anteray::engine_rhi)
+    add_test(NAME audio_editor_test COMMAND audio_editor_test)
 
     add_executable(editor_preferences_test unit/editor/editor_preferences_test.cpp)
     target_link_libraries(editor_preferences_test PRIVATE anteray::editor_lib anteray::engine_framework anteray::engine_world anteray::engine_rhi)
