@@ -33,8 +33,18 @@ public:
     void reset() noexcept {
         writeFrame_.store(0ULL, std::memory_order_relaxed);
         readFrame_.store(0ULL, std::memory_order_relaxed);
+        pendingFlushTargetFrame_.store(0ULL, std::memory_order_relaxed);
         underrunCount_.store(0ULL, std::memory_order_relaxed);
         endOfStream_.store(false, std::memory_order_relaxed);
+    }
+
+    /// Producer-only (control thread during seek): marks all currently buffered frames up to
+    /// `writeFrame_` as discarded so the consumer skips them without the producer mutating
+    /// `readFrame_`.
+    void requestConsumerFlushToWriteCursor() noexcept {
+        const uint64_t w = writeFrame_.load(std::memory_order_relaxed);
+        pendingFlushTargetFrame_.store(w, std::memory_order_release);
+        endOfStream_.store(false, std::memory_order_release);
     }
 
     [[nodiscard]] uint32_t getCapacityFrames() const noexcept { return capacityFrames_; }
@@ -91,7 +101,12 @@ public:
         if (dstInterleaved == nullptr || frameCount == 0U || capacityFrames_ == 0U) {
             return 0U;
         }
-        const uint64_t r = readFrame_.load(std::memory_order_relaxed);
+        uint64_t r = readFrame_.load(std::memory_order_relaxed);
+        const uint64_t flushTarget = pendingFlushTargetFrame_.load(std::memory_order_acquire);
+        if (r < flushTarget) {
+            r = flushTarget;
+            readFrame_.store(r, std::memory_order_release);
+        }
         const uint64_t w = writeFrame_.load(std::memory_order_acquire);
         const uint32_t avail = (w >= r) ? static_cast<uint32_t>(w - r) : 0U;
         const uint32_t toRead = std::min(frameCount, avail);
@@ -140,6 +155,7 @@ private:
     uint32_t channels_{2};
     alignas(64) std::atomic<uint64_t> writeFrame_{0};
     alignas(64) std::atomic<uint64_t> readFrame_{0};
+    alignas(64) std::atomic<uint64_t> pendingFlushTargetFrame_{0};
     std::atomic<uint64_t> underrunCount_{0};
     std::atomic<bool> endOfStream_{false};
 };

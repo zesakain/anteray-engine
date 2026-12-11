@@ -111,12 +111,17 @@ struct AudioStreamSlot {
     std::atomic<bool> loop{false};
     uint32_t refillThresholdFrames{4096U};
     uint32_t refillChunkFrames{4096U};
+    std::atomic<uint32_t> seekEpoch{0U};
+    uint32_t jobEpoch{0U};
 };
 
-bool refillStreamChunk(AudioStreamSlot& slot) noexcept {
-    if (slot.cancelRequested.load(std::memory_order_acquire)) {
-        slot.resourceState.store(static_cast<uint8_t>(AudioResourceState::Cancelled),
-                                 std::memory_order_release);
+bool refillStreamChunk(AudioStreamSlot& slot, uint32_t expectedEpoch) noexcept {
+    if (slot.cancelRequested.load(std::memory_order_acquire) ||
+        slot.seekEpoch.load(std::memory_order_acquire) != expectedEpoch) {
+        if (slot.cancelRequested.load(std::memory_order_acquire)) {
+            slot.resourceState.store(static_cast<uint8_t>(AudioResourceState::Cancelled),
+                                     std::memory_order_release);
+        }
         return false;
     }
     if (slot.decoder == nullptr || !slot.decoder->isOpen()) {
@@ -170,7 +175,7 @@ void streamDecodeJobFn(void* ctx) noexcept {
         return;
     }
     auto* slot = static_cast<AudioStreamSlot*>(ctx);
-    (void)refillStreamChunk(*slot);
+    (void)refillStreamChunk(*slot, slot->jobEpoch);
     slot->jobInFlight.store(false, std::memory_order_release);
 }
 
@@ -506,16 +511,17 @@ struct AudioSystem::Impl {
                 (s->decoder != nullptr && (!s->decoder->isEndOfStream() || s->loop.load()));
             if (needMore && hasMoreData) {
                 if (jobSystem != nullptr) {
+                    s->jobEpoch = s->seekEpoch.load(std::memory_order_acquire);
                     s->jobInFlight.store(true, std::memory_order_release);
                     auto jobRes = jobSystem->submit(JobDesc(&streamDecodeJobFn, s));
                     if (jobRes.hasValue()) {
                         s->activeJob = jobRes.value();
                     } else {
                         s->jobInFlight.store(false, std::memory_order_release);
-                        (void)refillStreamChunk(*s);
+                        (void)refillStreamChunk(*s, s->seekEpoch.load(std::memory_order_acquire));
                     }
                 } else {
-                    (void)refillStreamChunk(*s);
+                    (void)refillStreamChunk(*s, s->seekEpoch.load(std::memory_order_acquire));
                 }
             }
         }
@@ -1623,7 +1629,7 @@ Result<AudioStreamHandle> AudioSystem::createStream(const AudioStreamDesc& desc)
                               std::memory_order_relaxed);
 
     // Pre-fill initial buffer frames on creation so playback starts without underrun.
-    if (!refillStreamChunk(*slot)) {
+    if (!refillStreamChunk(*slot, slot->seekEpoch.load(std::memory_order_relaxed))) {
         return Error{.code = ErrorCode::InvalidArgument,
                      .message = "Failed to pre-fill audio stream buffer"};
     }
@@ -1744,12 +1750,13 @@ Result<void> AudioSystem::seekStream(AudioStreamHandle stream, uint64_t frameInd
         s->jobInFlight.store(false, std::memory_order_release);
     }
 
+    s->seekEpoch.fetch_add(1U, std::memory_order_acq_rel);
     auto seekRes = s->decoder->seekFrame(frameIndex);
     if (!seekRes.hasValue()) {
         return seekRes;
     }
-    s->ringBuffer.reset();
-    (void)refillStreamChunk(*s);
+    s->ringBuffer.requestConsumerFlushToWriteCursor();
+    (void)refillStreamChunk(*s, s->seekEpoch.load(std::memory_order_acquire));
     return Result<void>::success();
 }
 
