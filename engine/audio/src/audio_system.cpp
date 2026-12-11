@@ -258,7 +258,8 @@ struct AudioSystem::Impl {
     void initialize(uint32_t maxVoices, uint32_t sampleRateHz) {
         const size_t bytes = SlotMap<AudioClipSlot>::requiredBytes(kMaxClipCapacity);
         clipStorage.assign(bytes + SlotMap<AudioClipSlot>::requiredAlignment(), std::byte{0});
-        clips = std::make_unique<SlotMap<AudioClipSlot>>(clipStorage.data(), kMaxClipCapacity);
+        clips = std::make_unique<SlotMap<AudioClipSlot>>(clipStorage.data(), clipStorage.size(),
+                                                         kMaxClipCapacity);
         pendingDestroyClips.clear();
         pendingDestroyClips.reserve(32);
         cachedClipRefs.clear();
