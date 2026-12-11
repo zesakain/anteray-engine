@@ -502,6 +502,14 @@ void AudioScriptBridge::bind(script::ScriptEngine* scriptEngine,
 }
 
 void AudioScriptBridge::reset() noexcept {
+    if (audioSystem_ != nullptr && audioSystem_->isInitialized()) {
+        for (auto& h : gAudioBinding.scriptVoices) {
+            if (h.isValid()) {
+                (void)audioSystem_->stopVoice(h);
+                h = {};
+            }
+        }
+    }
     scriptEngine_ = nullptr;
     audioSystem_ = nullptr;
 }
