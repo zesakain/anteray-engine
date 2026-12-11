@@ -218,7 +218,8 @@ struct AudioSystem::Impl {
 
     float mainThreadMasterVolume{1.0F};
     float audioThreadMasterVolume{1.0F};
-    uint32_t outputSampleRateHz{48000U};
+    std::atomic<uint32_t> outputSampleRateHz{48000U};
+    uint32_t lastAudioThreadSampleRateHz{48000U};
     std::atomic<uint64_t> callbackCount{0U};
     AudioListener activeListener{};
 
@@ -229,9 +230,17 @@ struct AudioSystem::Impl {
         }
         auto* self = static_cast<Impl*>(userData);
         self->callbackCount.fetch_add(1U, std::memory_order_relaxed);
+        const uint32_t rateHz = self->outputSampleRateHz.load(std::memory_order_acquire);
+        if (rateHz != self->lastAudioThreadSampleRateHz) {
+            self->lastAudioThreadSampleRateHz = rateHz;
+            for (auto& bus : self->mixBuses) {
+                for (auto& ef : bus.effects) {
+                    ef.resetState();
+                }
+            }
+        }
         mixAudioBlock(self->commandQueue, self->mixVoices, self->mixBuses, self->sharedVoiceStates,
-                      self->audioThreadMasterVolume, self->outputSampleRateHz, outSamples,
-                      frameCount, channels);
+                      self->audioThreadMasterVolume, rateHz, outSamples, frameCount, channels);
     }
 
     void initialize(uint32_t maxVoices, uint32_t sampleRateHz) {
@@ -273,7 +282,8 @@ struct AudioSystem::Impl {
 
         mainThreadMasterVolume = 1.0F;
         audioThreadMasterVolume = 1.0F;
-        outputSampleRateHz = sampleRateHz;
+        outputSampleRateHz.store(sampleRateHz, std::memory_order_release);
+        lastAudioThreadSampleRateHz = sampleRateHz;
         callbackCount.store(0U, std::memory_order_relaxed);
         activeListener = AudioListener{};
     }
@@ -664,8 +674,13 @@ void AudioSystem::update() noexcept {
     if (!isInitialized()) {
         return;
     }
-    if (backend_ != nullptr) {
-        (void)backend_->pollDeviceEvents();
+    if (backend_ != nullptr && backend_->pollDeviceEvents() && impl_ != nullptr) {
+        const uint32_t newRate = backend_->getCapabilities().nativeSampleRateHz;
+        if (newRate >= 8000U && newRate <= 192000U &&
+            newRate != impl_->outputSampleRateHz.load(std::memory_order_relaxed)) {
+            impl_->outputSampleRateHz.store(newRate, std::memory_order_release);
+            config_.sampleRateHz = newRate;
+        }
     }
     if (impl_ != nullptr) {
         impl_->reclaimCompletedAndRetired();
