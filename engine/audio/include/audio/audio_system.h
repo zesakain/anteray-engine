@@ -116,7 +116,14 @@ public:
     [[nodiscard]] Result<void> setVoiceLooping(AudioVoiceHandle voice, bool loop);
 
     [[nodiscard]] bool isVoiceActive(AudioVoiceHandle voice) const noexcept;
+    [[nodiscard]] VoiceState getVoiceState(AudioVoiceHandle voice) const noexcept;
     [[nodiscard]] uint32_t getActiveVoiceCount() const noexcept;
+
+    /// Drains up to `outEvents.size()` queued voice lifecycle events on the control thread.
+    [[nodiscard]] size_t drainVoiceEvents(std::span<AudioVoiceEvent> outEvents) noexcept;
+
+    /// Returns the number of voice lifecycle events dropped due to bounded ring overflow.
+    [[nodiscard]] uint64_t getDroppedEventCount() const noexcept;
 
     void setMasterVolume(float volume) noexcept;
     [[nodiscard]] float getMasterVolume() const noexcept;
@@ -157,6 +164,7 @@ public:
     [[nodiscard]] Result<void> setBusActive(AudioBusHandle bus, bool active) noexcept;
     [[nodiscard]] AudioBusInfo getBusInfo(AudioBusHandle bus) const noexcept;
     [[nodiscard]] bool isBusValid(AudioBusHandle bus) const noexcept;
+    [[nodiscard]] AudioBusHandle findBusByName(std::string_view name) const noexcept;
 
     /// Routes an active voice to `bus` (or Master if `bus` is default/invalid handle).
     [[nodiscard]] Result<void> setVoiceBus(AudioVoiceHandle voice, AudioBusHandle bus);

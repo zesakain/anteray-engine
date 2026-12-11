@@ -97,6 +97,7 @@ struct VoiceSlotMeta {
     std::atomic<uint32_t>* clipRefCount{nullptr};
     std::atomic<uint32_t>* streamRefCount{nullptr};
     bool needsStopRetry{false};
+    bool stopRequested{false};
 };
 
 struct AudioStreamSlot {
@@ -235,6 +236,23 @@ struct AudioSystem::Impl {
     std::atomic<uint64_t> callbackCount{0U};
     AudioListener activeListener{};
 
+    static constexpr size_t kMaxVoiceEvents = 256U;
+    std::array<AudioVoiceEvent, kMaxVoiceEvents> voiceEvents{};
+    size_t voiceEventHead{0U};
+    size_t voiceEventCount{0U};
+    uint64_t droppedEventCount{0U};
+
+    void pushVoiceEvent(const AudioVoiceEvent& ev) noexcept {
+        if (voiceEventCount == kMaxVoiceEvents) {
+            voiceEventHead = (voiceEventHead + 1U) % kMaxVoiceEvents;
+            --voiceEventCount;
+            ++droppedEventCount;
+        }
+        const size_t tail = (voiceEventHead + voiceEventCount) % kMaxVoiceEvents;
+        voiceEvents[tail] = ev;
+        ++voiceEventCount;
+    }
+
     static void renderCallback(void* userData, float* outSamples, uint32_t frameCount,
                                uint32_t channels) noexcept {
         if (userData == nullptr) {
@@ -308,6 +326,9 @@ struct AudioSystem::Impl {
         lastAudioThreadSampleRateHz = sampleRateHz;
         callbackCount.store(0U, std::memory_order_relaxed);
         activeListener = AudioListener{};
+        voiceEventHead = 0U;
+        voiceEventCount = 0U;
+        droppedEventCount = 0U;
     }
 
     void reset() noexcept {
@@ -510,6 +531,7 @@ struct AudioSystem::Impl {
         meta.clipHandle = {};
         meta.busIndex = 0U;
         meta.needsStopRetry = false;
+        meta.stopRequested = false;
         sharedVoiceStates[idx].store(static_cast<uint8_t>(VoiceState::Idle),
                                      std::memory_order_release);
         ++meta.generation;
@@ -592,6 +614,11 @@ struct AudioSystem::Impl {
                     voiceMeta[i].needsStopRetry = false;
                 }
             } else if (s == VoiceState::Retired) {
+                const AudioVoiceHandle retiredHandle{i, voiceMeta[i].generation};
+                const AudioVoiceEventType evType = voiceMeta[i].stopRequested
+                                                       ? AudioVoiceEventType::Stopped
+                                                       : AudioVoiceEventType::Finished;
+                pushVoiceEvent(AudioVoiceEvent{.type = evType, .voice = retiredHandle});
                 releaseVoiceSlot(i);
             }
         }
@@ -875,6 +902,7 @@ Result<AudioVoiceHandle> AudioSystem::playClip(AudioClipHandle clip, float volum
             meta.clipHandle = clip;
             meta.busIndex = busIndex;
             meta.clipRefCount = &clipSlot->activeVoiceRefCount;
+            meta.stopRequested = false;
             impl_->sharedVoiceStates[i].store(static_cast<uint8_t>(VoiceState::Playing),
                                               std::memory_order_release);
 
@@ -890,13 +918,26 @@ Result<AudioVoiceHandle> AudioSystem::playClip(AudioClipHandle clip, float volum
             };
             if (!impl_->commandQueue.tryPush(cmd)) {
                 impl_->releaseVoiceSlot(i);
+                impl_->pushVoiceEvent(AudioVoiceEvent{
+                    .type = AudioVoiceEventType::Error,
+                    .voice = {},
+                    .errorCode = ErrorCode::OutOfMemory,
+                });
                 return Error{.code = ErrorCode::OutOfMemory,
                              .message = "Audio command queue overflow"};
             }
-            return AudioVoiceHandle{i, meta.generation};
+            const AudioVoiceHandle handle{i, meta.generation};
+            impl_->pushVoiceEvent(
+                AudioVoiceEvent{.type = AudioVoiceEventType::Started, .voice = handle});
+            return handle;
         }
     }
 
+    impl_->pushVoiceEvent(AudioVoiceEvent{
+        .type = AudioVoiceEventType::Error,
+        .voice = {},
+        .errorCode = ErrorCode::OutOfMemory,
+    });
     return Error{.code = ErrorCode::OutOfMemory, .message = "Audio voice capacity exhausted"};
 }
 
@@ -976,6 +1017,7 @@ Result<void> AudioSystem::stopVoice(AudioVoiceHandle voice) {
         if (impl_->sharedVoiceStates[idx].compare_exchange_weak(
                 curr, static_cast<uint8_t>(VoiceState::Stopping), std::memory_order_acq_rel,
                 std::memory_order_acquire)) {
+            impl_->voiceMeta[idx].stopRequested = true;
             const bool pushed = impl_->commandQueue.tryPush(AudioCommand{
                 .type = AudioCommandType::StopVoice,
                 .slotIndex = idx,
@@ -1063,6 +1105,38 @@ bool AudioSystem::isVoiceActive(AudioVoiceHandle voice) const noexcept {
     }
     uint32_t idx = 0;
     return impl_->resolveVoice(voice, idx);
+}
+
+VoiceState AudioSystem::getVoiceState(AudioVoiceHandle voice) const noexcept {
+    if (!isInitialized() || impl_ == nullptr || !voice.isValid() ||
+        voice.index >= impl_->voiceMeta.size()) {
+        return VoiceState::Idle;
+    }
+    if (impl_->voiceMeta[voice.index].generation != voice.generation) {
+        return VoiceState::Idle;
+    }
+    return static_cast<VoiceState>(
+        impl_->sharedVoiceStates[voice.index].load(std::memory_order_acquire));
+}
+
+size_t AudioSystem::drainVoiceEvents(std::span<AudioVoiceEvent> outEvents) noexcept {
+    if (impl_ == nullptr || outEvents.empty() || impl_->voiceEventCount == 0U) {
+        return 0U;
+    }
+    if (isInitialized()) {
+        impl_->assertOwnerThread();
+    }
+    const size_t toDrain = std::min(outEvents.size(), impl_->voiceEventCount);
+    for (size_t i = 0; i < toDrain; ++i) {
+        outEvents[i] = impl_->voiceEvents[impl_->voiceEventHead];
+        impl_->voiceEventHead = (impl_->voiceEventHead + 1U) % Impl::kMaxVoiceEvents;
+    }
+    impl_->voiceEventCount -= toDrain;
+    return toDrain;
+}
+
+uint64_t AudioSystem::getDroppedEventCount() const noexcept {
+    return impl_ != nullptr ? impl_->droppedEventCount : 0U;
 }
 
 uint32_t AudioSystem::getActiveVoiceCount() const noexcept {
@@ -1399,6 +1473,21 @@ bool AudioSystem::isBusValid(AudioBusHandle bus) const noexcept {
     }
     uint32_t idx = 0U;
     return impl_->resolveBus(bus, idx);
+}
+
+AudioBusHandle AudioSystem::findBusByName(std::string_view name) const noexcept {
+    if (!isInitialized() || impl_ == nullptr || name.empty()) {
+        return {};
+    }
+    for (uint32_t i = 0U; i < kMaxAudioBuses; ++i) {
+        if (!impl_->busMeta[i].allocated) {
+            continue;
+        }
+        if (std::string_view(impl_->busMeta[i].name.data()) == name) {
+            return AudioBusHandle{i, impl_->busMeta[i].generation};
+        }
+    }
+    return {};
 }
 
 Result<void> AudioSystem::setVoiceBus(AudioVoiceHandle voice, AudioBusHandle bus) {
@@ -1863,6 +1952,7 @@ Result<AudioVoiceHandle> AudioSystem::playStream(AudioStreamHandle stream, float
             meta.busIndex = busIndex;
             meta.clipRefCount = nullptr;
             meta.streamRefCount = &streamSlot->activeVoiceRefCount;
+            meta.stopRequested = false;
             impl_->sharedVoiceStates[i].store(static_cast<uint8_t>(VoiceState::Playing),
                                               std::memory_order_release);
 
@@ -1880,13 +1970,26 @@ Result<AudioVoiceHandle> AudioSystem::playStream(AudioStreamHandle stream, float
             };
             if (!impl_->commandQueue.tryPush(cmd)) {
                 impl_->releaseVoiceSlot(i);
+                impl_->pushVoiceEvent(AudioVoiceEvent{
+                    .type = AudioVoiceEventType::Error,
+                    .voice = {},
+                    .errorCode = ErrorCode::OutOfMemory,
+                });
                 return Error{.code = ErrorCode::OutOfMemory,
                              .message = "Audio command queue overflow"};
             }
-            return AudioVoiceHandle{i, meta.generation};
+            const AudioVoiceHandle handle{i, meta.generation};
+            impl_->pushVoiceEvent(
+                AudioVoiceEvent{.type = AudioVoiceEventType::Started, .voice = handle});
+            return handle;
         }
     }
 
+    impl_->pushVoiceEvent(AudioVoiceEvent{
+        .type = AudioVoiceEventType::Error,
+        .voice = {},
+        .errorCode = ErrorCode::OutOfMemory,
+    });
     return Error{.code = ErrorCode::OutOfMemory, .message = "Audio voice capacity exhausted"};
 }
 

@@ -4,6 +4,7 @@
 #pragma once
 
 #include "audio/audio_clip.h"
+#include "core/error.h"
 #include "core/generational_handle.h"
 
 #include <cstdint>
@@ -40,6 +41,23 @@ enum class PlaybackState : uint8_t {
     Stopped = 0,
     Playing = 1,
     Paused = 2,
+};
+
+/// @enum AudioVoiceEventType
+/// @brief Control-thread lifecycle event emitted for an audio voice.
+enum class AudioVoiceEventType : uint8_t {
+    Started = 0,
+    Finished = 1,
+    Stopped = 2,
+    Error = 3,
+};
+
+/// @struct AudioVoiceEvent
+/// @brief Bounded, allocation-free voice lifecycle event drained on the control thread.
+struct AudioVoiceEvent {
+    AudioVoiceEventType type{AudioVoiceEventType::Started};
+    AudioVoiceHandle voice{};
+    ErrorCode errorCode{ErrorCode::Ok};
 };
 
 } // namespace eng::audio
