@@ -64,6 +64,10 @@ namespace eng::world {
 class World;
 } // namespace eng::world
 
+namespace eng::audio {
+class AudioSystem;
+} // namespace eng::audio
+
 namespace eng::framework {
 
 class Conductor;
@@ -105,6 +109,12 @@ public:
 
     /// Sets the non-owning Edit Conductor (optional, for Edit mode telemetry).
     void setEditConductor(Conductor* conductor) noexcept;
+
+    /// Sets the non-owning shared AudioSystem (owned externally, preserved across PIE & modes).
+    void setAudioSystem(audio::AudioSystem* audioSystem) noexcept;
+
+    /// Returns the currently bound AudioSystem (or nullptr if none).
+    [[nodiscard]] audio::AudioSystem* getAudioSystem() noexcept;
 
     /// Returns the currently configured Edit World.
     [[nodiscard]] world::World* getEditWorld() noexcept;

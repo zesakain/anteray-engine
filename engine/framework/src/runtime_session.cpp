@@ -4,7 +4,10 @@
 #include "framework/runtime_session.h"
 
 #include "anim/animation_components.h"
+#include "audio/audio_system.h"
 #include "core/log.h"
+#include "framework/audio_components.h"
+#include "framework/audio_script_bindings.h"
 #include "framework/character_animation.h"
 #include "framework/character_components.h"
 #include "framework/character_controller.h"
@@ -67,12 +70,14 @@ struct RuntimeSession::Impl {
 
     world::World* editWorld{nullptr};
     Conductor* editConductor{nullptr};
+    audio::AudioSystem* audioSystem{nullptr};
 
     std::unique_ptr<physics::PhysicsWorld> runtimePhysicsWorld;
     std::unique_ptr<script::ScriptEngine> runtimeScriptEngine;
     std::unique_ptr<world::World> runtimeWorld;
     std::unique_ptr<Conductor> runtimeConductor;
     ConductorScriptBridge conductorScriptBridge;
+    AudioScriptBridge audioScriptBridge;
     GameplayInputSystem gameplayInput;
     platform::InputSnapshot currentInputSnapshot;
 
@@ -84,6 +89,7 @@ struct RuntimeSession::Impl {
 
     void teardownRuntime() noexcept {
         conductorScriptBridge.reset();
+        audioScriptBridge.reset();
         if (runtimeConductor) {
             runtimeConductor->shutdown();
             runtimeConductor.reset();
@@ -174,6 +180,12 @@ end
         script::registerScriptComponents(*runtimeWorld);
         script::registerScriptSystems(*runtimeWorld, *runtimeScriptEngine);
 
+        // 7b. Initialize runtime audio components & systems
+        registerAudioComponents(*runtimeWorld);
+        if (audioSystem != nullptr && audioSystem->isInitialized()) {
+            registerAudioSystems(*runtimeWorld, *audioSystem);
+        }
+
         // 7. Deserialize staged scene into isolated Runtime World
         auto desRes = SceneSerializer::deserializeFromString(*runtimeWorld, serRes.value(), true);
         if (!desRes.hasValue()) {
@@ -245,6 +257,10 @@ end
         (void)registerFrameworkScriptBindings(*runtimeScriptEngine, *runtimeWorld,
                                               runtimeConductor.get());
         conductorScriptBridge.bind(runtimeScriptEngine.get(), runtimeConductor.get());
+        if (audioSystem != nullptr && audioSystem->isInitialized()) {
+            (void)registerAudioScriptBindings(*runtimeScriptEngine, *audioSystem);
+            audioScriptBridge.bind(runtimeScriptEngine.get(), audioSystem);
+        }
         for (auto h : entities) {
             const auto* sc = runtimeWorld->getComponent<script::ScriptComponent>(h);
             if (sc != nullptr && sc->enabled && sc->scriptName[0] != '\0') {
@@ -312,6 +328,10 @@ end
         } else if (editWorld) {
             editWorld->progress(static_cast<float>(delta.toSeconds()));
         }
+        if (audioSystem != nullptr && audioSystem->isInitialized()) {
+            audioSystem->update();
+            audioScriptBridge.update();
+        }
 
         ENG_LOG_INFO("RuntimeSession", "Stepped simulation by 1 frame while paused");
         return Result<void>::success();
@@ -346,12 +366,17 @@ end
             gameplayInput.update(currentInputSnapshot);
             if (runtimeConductor) {
                 runtimeConductor->update(delta);
+                conductorScriptBridge.update();
             } else if (editConductor) {
                 editConductor->update(delta);
             } else if (runtimeWorld) {
                 runtimeWorld->progress(static_cast<float>(delta.toSeconds()));
             } else if (editWorld) {
                 editWorld->progress(static_cast<float>(delta.toSeconds()));
+            }
+            if (audioSystem != nullptr && audioSystem->isInitialized()) {
+                audioSystem->update();
+                audioScriptBridge.update();
             }
             if (runtimeScriptEngine && runtimeScriptEngine->isInitialized()) {
                 runtimeScriptEngine->stepGarbageCollector(50);
@@ -374,6 +399,14 @@ void RuntimeSession::setEditWorld(world::World* world) noexcept {
 
 void RuntimeSession::setEditConductor(Conductor* conductor) noexcept {
     impl_->editConductor = conductor;
+}
+
+void RuntimeSession::setAudioSystem(audio::AudioSystem* audioSystem) noexcept {
+    impl_->audioSystem = audioSystem;
+}
+
+audio::AudioSystem* RuntimeSession::getAudioSystem() noexcept {
+    return impl_->audioSystem;
 }
 
 world::World* RuntimeSession::getEditWorld() noexcept {
