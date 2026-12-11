@@ -332,6 +332,10 @@ add_executable(audio_audit_regression_test unit/audio/audio_audit_regression_tes
 target_link_libraries(audio_audit_regression_test PRIVATE anteray::engine_audio)
 add_test(NAME audio_audit_regression_test COMMAND audio_audit_regression_test)
 
+add_executable(audio_ecs_lua_test unit/audio/audio_ecs_lua_test.cpp)
+target_link_libraries(audio_ecs_lua_test PRIVATE anteray::engine_audio anteray::engine_framework)
+add_test(NAME audio_ecs_lua_test COMMAND audio_ecs_lua_test)
+
 # Script Unit Tests
 add_executable(script_test unit/script/script_test.cpp)
 target_link_libraries(script_test PRIVATE anteray::engine_script anteray::engine_world)
