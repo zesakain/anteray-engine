@@ -119,7 +119,7 @@ Result<void> SdlAudioBackend::openDefaultStream(const AudioConfig& config) noexc
     capabilities_.supportsDeviceEnumeration = !isDummy;
     capabilities_.supportsHotPlug = !isDummy;
     capabilities_.supportsSpatialAudio = true;
-    capabilities_.supportsStreaming = false;
+    capabilities_.supportsStreaming = true;
     capabilities_.isHeadless = isDummy;
 
     activeChannels_ = config.channels;

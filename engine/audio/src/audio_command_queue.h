@@ -17,6 +17,7 @@
 namespace eng::audio {
 
 class AudioClip;
+class AudioSampleRingBuffer;
 
 /// @enum AudioCommandType
 /// @brief Real-time audio thread command opcodes.
@@ -42,6 +43,7 @@ struct AudioCommand {
     uint32_t slotIndex{0};
     uint32_t generation{0};
     const AudioClip* clipPtr{nullptr};
+    AudioSampleRingBuffer* streamRingBuffer{nullptr};
     float floatArg{1.0F};
     float floatArg2{1.0F};
     float floatArg3{1.0F};

@@ -24,6 +24,7 @@
 #include "audio/audio_effect.h"
 #include "audio/audio_resource.h"
 #include "audio/audio_spatial.h"
+#include "audio/audio_stream.h"
 #include "audio/audio_types.h"
 #include "audio/audio_voice.h"
 #include "core/result.h"
@@ -31,6 +32,10 @@
 #include <memory>
 #include <span>
 #include <string_view>
+
+namespace eng {
+class JobSystem;
+} // namespace eng
 
 namespace eng::audio {
 
@@ -175,6 +180,27 @@ public:
 
     /// Returns observable cache usage, hit/miss, and eviction statistics.
     [[nodiscard]] AudioCacheStats getCacheStats() const noexcept;
+
+    /// Binds an optional `JobSystem` for asynchronous background stream decoding.
+    /// If unbound, `AudioSystem::update()` decodes incrementally on the main thread.
+    void bindJobSystem(JobSystem* jobSystem) noexcept;
+
+    /// Opens an incremental audio stream from `desc.filePath` or `desc.memoryData`.
+    [[nodiscard]] Result<AudioStreamHandle> createStream(const AudioStreamDesc& desc);
+
+    /// Cancels and destroys a stream (deferred until any in-flight job and active voice finish).
+    void destroyStream(AudioStreamHandle handle) noexcept;
+
+    /// Starts playback of an open stream on the specified bus.
+    [[nodiscard]] Result<AudioVoiceHandle> playStream(AudioStreamHandle stream, float volume = 1.0F,
+                                                      AudioBusHandle bus = {});
+
+    /// Seeks an open stream to `frameIndex` (waits for any in-flight decode job first).
+    [[nodiscard]] Result<void> seekStream(AudioStreamHandle stream, uint64_t frameIndex);
+
+    [[nodiscard]] AudioStreamInfo getStreamInfo(AudioStreamHandle stream) const noexcept;
+    [[nodiscard]] AudioResourceState getStreamState(AudioStreamHandle stream) const noexcept;
+    [[nodiscard]] uint64_t getStreamUnderrunCount(AudioStreamHandle stream) const noexcept;
 
     /// Deterministic offline/headless mixing helper: drains queued commands and mixes
     /// `frameCount` frames into `outSamples` (size must be >= `frameCount * channels`).

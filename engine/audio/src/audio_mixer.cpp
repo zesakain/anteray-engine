@@ -67,6 +67,7 @@ void applyCommand(const AudioCommand& cmd, std::span<MixVoiceState> mixVoices,
         mv.generation = cmd.generation;
         mv.busIndex = (cmd.u32Arg < mixBuses.size()) ? cmd.u32Arg : 0U;
         mv.clip = cmd.clipPtr;
+        mv.streamRingBuffer = cmd.streamRingBuffer;
         mv.cursorFrame = 0.0;
         mv.volume = std::clamp(cmd.floatArg, 0.0F, 4.0F);
         mv.pitch = std::clamp(cmd.floatArg2, 0.1F, 4.0F);
@@ -74,8 +75,9 @@ void applyCommand(const AudioCommand& cmd, std::span<MixVoiceState> mixVoices,
         mv.rightGain = 1.0F;
         mv.dopplerPitchScale = 1.0F;
         mv.loop = cmd.boolArg;
-        mv.state =
-            (mv.clip != nullptr && mv.clip->isValid()) ? VoiceState::Playing : VoiceState::Stopping;
+        const bool hasClip = (mv.clip != nullptr && mv.clip->isValid());
+        const bool hasStream = (mv.streamRingBuffer != nullptr);
+        mv.state = (hasClip || hasStream) ? VoiceState::Playing : VoiceState::Stopping;
         if (mv.state == VoiceState::Stopping && cmd.slotIndex < sharedVoiceStates.size()) {
             sharedVoiceStates[cmd.slotIndex].store(static_cast<uint8_t>(VoiceState::Stopping),
                                                    std::memory_order_release);
@@ -92,6 +94,7 @@ void applyCommand(const AudioCommand& cmd, std::span<MixVoiceState> mixVoices,
     case AudioCommandType::StopVoice:
         mv.state = VoiceState::Idle;
         mv.clip = nullptr;
+        mv.streamRingBuffer = nullptr;
         break;
     case AudioCommandType::PauseVoice:
         if (mv.state == VoiceState::Playing) {
@@ -209,13 +212,54 @@ void mixChunk(std::span<MixVoiceState> mixVoices, std::span<MixBusState> mixBuse
     }
 
     // 2. Accumulate active voices into their routed bus stereo buffer
+    std::array<float, kMaxMixChunkFrames * 8U> streamScratch{};
     for (size_t vIdx = 0; vIdx < mixVoices.size(); ++vIdx) {
         MixVoiceState& mv = mixVoices[vIdx];
-        if (mv.state != VoiceState::Playing || mv.clip == nullptr || !mv.clip->isValid()) {
+        if (mv.state != VoiceState::Playing) {
             continue;
         }
 
         const uint32_t targetBus = (mv.busIndex < mixBuses.size()) ? mv.busIndex : 0U;
+        float* busBuf = mixBuses[targetBus].stereoBuffer.data();
+        const bool busAudible = mixBuses[targetBus].audible;
+        const float leftGain = mv.volume * mv.leftGain;
+        const float rightGain = mv.volume * mv.rightGain;
+
+        if (mv.streamRingBuffer != nullptr) {
+            const uint32_t streamCh = std::clamp(mv.streamRingBuffer->getChannels(), 1U, 8U);
+            bool underrun = false;
+            const uint32_t readCount =
+                mv.streamRingBuffer->readFrames(streamScratch.data(), chunkFrames, underrun);
+            if (busAudible) {
+                for (uint32_t f = 0; f < chunkFrames; ++f) {
+                    const size_t srcBase = static_cast<size_t>(f) * streamCh;
+                    const size_t dstBase = static_cast<size_t>(f) * 2U;
+                    if (streamCh == 1U) {
+                        const float s = streamScratch[srcBase];
+                        busBuf[dstBase] += s * leftGain;
+                        busBuf[dstBase + 1U] += s * rightGain;
+                    } else {
+                        busBuf[dstBase] += streamScratch[srcBase] * leftGain;
+                        busBuf[dstBase + 1U] += streamScratch[srcBase + 1U] * rightGain;
+                    }
+                }
+            }
+            if (readCount == 0U && mv.streamRingBuffer->isEndOfStream() &&
+                mv.streamRingBuffer->availableToRead() == 0U) {
+                mv.state = VoiceState::Stopping;
+                mv.streamRingBuffer = nullptr;
+                if (vIdx < sharedVoiceStates.size()) {
+                    sharedVoiceStates[vIdx].store(static_cast<uint8_t>(VoiceState::Stopping),
+                                                  std::memory_order_release);
+                }
+            }
+            continue;
+        }
+
+        if (mv.clip == nullptr || !mv.clip->isValid()) {
+            continue;
+        }
+
         const std::span<const float> clipSamples = mv.clip->getSamples();
         const uint32_t clipFrames = mv.clip->getFrameCount();
         const uint32_t clipChannels = mv.clip->getChannels();
@@ -223,10 +267,6 @@ void mixChunk(std::span<MixVoiceState> mixVoices, std::span<MixBusState> mixBuse
                                   static_cast<double>(outputSampleRateHz)) *
                                  static_cast<double>(mv.pitch) *
                                  static_cast<double>(mv.dopplerPitchScale);
-        const float leftGain = mv.volume * mv.leftGain;
-        const float rightGain = mv.volume * mv.rightGain;
-        float* busBuf = mixBuses[targetBus].stereoBuffer.data();
-        const bool busAudible = mixBuses[targetBus].audible;
 
         for (uint32_t f = 0; f < chunkFrames; ++f) {
             if (mv.cursorFrame >= static_cast<double>(clipFrames)) {

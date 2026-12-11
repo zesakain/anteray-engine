@@ -5,6 +5,8 @@
 
 #include "audio_command_queue.h"
 #include "audio_mixer.h"
+#include "audio_ring_buffer.h"
+#include "core/job_system.h"
 #include "core/log.h"
 #include "core/slot_map.h"
 
@@ -20,6 +22,7 @@ namespace eng::audio {
 namespace {
 
 constexpr uint32_t kMaxClipCapacity = 256U;
+constexpr uint32_t kMaxAudioStreams = 32U;
 
 [[nodiscard]] constexpr uint64_t fnv1a64(std::string_view sv) noexcept {
     uint64_t h = 14695981039346656037ULL;
@@ -88,7 +91,87 @@ struct VoiceSlotMeta {
     uint32_t busIndex{0};
     AudioClipHandle clipHandle{};
     std::atomic<uint32_t>* clipRefCount{nullptr};
+    std::atomic<uint32_t>* streamRefCount{nullptr};
 };
+
+struct AudioStreamSlot {
+    uint32_t generation{1};
+    bool allocated{false};
+    bool pendingDestroy{false};
+    std::unique_ptr<AudioDecoder> decoder{};
+    AudioDecoderMetadata metadata{};
+    AudioSampleRingBuffer ringBuffer{};
+    std::vector<float> decodeScratch{};
+    std::atomic<uint8_t> resourceState{static_cast<uint8_t>(AudioResourceState::Unloaded)};
+    std::atomic<bool> cancelRequested{false};
+    std::atomic<bool> jobInFlight{false};
+    JobHandle activeJob{};
+    std::atomic<uint32_t> activeVoiceRefCount{0};
+    std::atomic<bool> loop{false};
+    uint32_t refillThresholdFrames{4096U};
+    uint32_t refillChunkFrames{4096U};
+};
+
+bool refillStreamChunk(AudioStreamSlot& slot) noexcept {
+    if (slot.cancelRequested.load(std::memory_order_acquire)) {
+        slot.resourceState.store(static_cast<uint8_t>(AudioResourceState::Cancelled),
+                                 std::memory_order_release);
+        return false;
+    }
+    if (slot.decoder == nullptr || !slot.decoder->isOpen()) {
+        return false;
+    }
+
+    const uint32_t freeFrames = slot.ringBuffer.availableToWrite();
+    if (freeFrames == 0U) {
+        return true;
+    }
+
+    const uint32_t channels = std::max(1U, slot.metadata.channels);
+    const uint32_t maxScratchFrames = static_cast<uint32_t>(slot.decodeScratch.size() / channels);
+    const uint32_t wantFrames = std::min({freeFrames, slot.refillChunkFrames, maxScratchFrames});
+    if (wantFrames == 0U) {
+        return true;
+    }
+
+    auto readRes = slot.decoder->readFrames(slot.decodeScratch.data(), wantFrames);
+    if (!readRes.hasValue()) {
+        slot.resourceState.store(static_cast<uint8_t>(AudioResourceState::Failed),
+                                 std::memory_order_release);
+        slot.ringBuffer.setEndOfStream(true);
+        return false;
+    }
+
+    const uint32_t gotFrames = readRes.value();
+    if (gotFrames > 0U) {
+        (void)slot.ringBuffer.writeFrames(slot.decodeScratch.data(), gotFrames);
+    }
+
+    if (slot.decoder->isEndOfStream()) {
+        if (slot.loop.load(std::memory_order_acquire)) {
+            auto seekRes = slot.decoder->seekFrame(0ULL);
+            if (!seekRes.hasValue()) {
+                slot.resourceState.store(static_cast<uint8_t>(AudioResourceState::Failed),
+                                         std::memory_order_release);
+                slot.ringBuffer.setEndOfStream(true);
+                return false;
+            }
+            slot.ringBuffer.setEndOfStream(false);
+        } else {
+            slot.ringBuffer.setEndOfStream(true);
+        }
+    }
+    return true;
+}
+
+void streamDecodeJobFn(void* ctx) noexcept {
+    if (ctx == nullptr) {
+        return;
+    }
+    auto* slot = static_cast<AudioStreamSlot*>(ctx);
+    (void)refillStreamChunk(*slot);
+    slot->jobInFlight.store(false, std::memory_order_release);
+}
 
 struct BusSlotMeta {
     uint32_t generation{1};
@@ -121,6 +204,9 @@ struct AudioSystem::Impl {
 
     std::array<BusSlotMeta, kMaxAudioBuses> busMeta{};
     std::vector<MixBusState> mixBuses{};
+
+    std::array<std::unique_ptr<AudioStreamSlot>, kMaxAudioStreams> streams{};
+    JobSystem* jobSystem{nullptr};
 
     AudioCommandQueue<512> commandQueue{};
 
@@ -192,9 +278,26 @@ struct AudioSystem::Impl {
                 voiceMeta[i].clipRefCount->fetch_sub(1U, std::memory_order_acq_rel);
                 voiceMeta[i].clipRefCount = nullptr;
             }
+            if (voiceMeta[i].streamRefCount != nullptr) {
+                voiceMeta[i].streamRefCount->fetch_sub(1U, std::memory_order_acq_rel);
+                voiceMeta[i].streamRefCount = nullptr;
+            }
             voiceMeta[i].clipHandle = {};
             sharedVoiceStates[i].store(static_cast<uint8_t>(VoiceState::Idle),
                                        std::memory_order_release);
+        }
+        for (auto& s : streams) {
+            if (s != nullptr) {
+                s->cancelRequested.store(true, std::memory_order_release);
+                if (jobSystem != nullptr && s->activeJob.isValid()) {
+                    (void)jobSystem->wait(s->activeJob);
+                    (void)jobSystem->reclaim(s->activeJob);
+                }
+                if (s->decoder != nullptr) {
+                    s->decoder->close();
+                }
+                s.reset();
+            }
         }
         commandQueue.reset();
         mixBuses.clear();
@@ -338,6 +441,10 @@ struct AudioSystem::Impl {
             meta.clipRefCount->fetch_sub(1U, std::memory_order_acq_rel);
             meta.clipRefCount = nullptr;
         }
+        if (meta.streamRefCount != nullptr) {
+            meta.streamRefCount->fetch_sub(1U, std::memory_order_acq_rel);
+            meta.streamRefCount = nullptr;
+        }
         meta.clipHandle = {};
         meta.busIndex = 0U;
         sharedVoiceStates[idx].store(static_cast<uint8_t>(VoiceState::Idle),
@@ -345,6 +452,70 @@ struct AudioSystem::Impl {
         ++meta.generation;
         if (meta.generation == 0U) {
             meta.generation = 1U;
+        }
+    }
+
+    [[nodiscard]] AudioStreamSlot* resolveStream(AudioStreamHandle handle,
+                                                 uint32_t& outIndex) const noexcept {
+        if (!handle.isValid() || handle.index >= kMaxAudioStreams) {
+            return nullptr;
+        }
+        AudioStreamSlot* s = streams[handle.index].get();
+        if (s == nullptr || !s->allocated || s->pendingDestroy ||
+            s->generation != handle.generation) {
+            return nullptr;
+        }
+        outIndex = handle.index;
+        return s;
+    }
+
+    void updateStreams() noexcept {
+        for (uint32_t i = 0; i < kMaxAudioStreams; ++i) {
+            AudioStreamSlot* s = streams[i].get();
+            if (s == nullptr || !s->allocated) {
+                continue;
+            }
+            if (s->activeJob.isValid() && !s->jobInFlight.load(std::memory_order_acquire)) {
+                if (jobSystem != nullptr) {
+                    (void)jobSystem->reclaim(s->activeJob);
+                }
+                s->activeJob = JobHandle::invalid();
+            }
+            if (s->pendingDestroy) {
+                if (!s->jobInFlight.load(std::memory_order_acquire) &&
+                    s->activeVoiceRefCount.load(std::memory_order_acquire) == 0U) {
+                    const uint32_t nextGen = (s->generation + 1U == 0U) ? 1U : (s->generation + 1U);
+                    if (s->decoder != nullptr) {
+                        s->decoder->close();
+                    }
+                    streams[i].reset();
+                    // Preserve generation slot progression across reuse via static/array counter?
+                    // Allocate a retired placeholder or store nextGen if needed; simple reuse:
+                    (void)nextGen;
+                }
+                continue;
+            }
+            if (s->jobInFlight.load(std::memory_order_acquire) ||
+                s->cancelRequested.load(std::memory_order_acquire)) {
+                continue;
+            }
+            const bool needMore = s->ringBuffer.availableToWrite() >= s->refillThresholdFrames;
+            const bool hasMoreData =
+                (s->decoder != nullptr && (!s->decoder->isEndOfStream() || s->loop.load()));
+            if (needMore && hasMoreData) {
+                if (jobSystem != nullptr) {
+                    s->jobInFlight.store(true, std::memory_order_release);
+                    auto jobRes = jobSystem->submit(JobDesc(&streamDecodeJobFn, s));
+                    if (jobRes.hasValue()) {
+                        s->activeJob = jobRes.value();
+                    } else {
+                        s->jobInFlight.store(false, std::memory_order_release);
+                        (void)refillStreamChunk(*s);
+                    }
+                } else {
+                    (void)refillStreamChunk(*s);
+                }
+            }
         }
     }
 
@@ -482,6 +653,7 @@ void AudioSystem::update() noexcept {
     }
     if (impl_ != nullptr) {
         impl_->reclaimCompletedAndRetired();
+        impl_->updateStreams();
     }
 }
 
@@ -1360,7 +1532,257 @@ AudioCacheStats AudioSystem::getCacheStats() const noexcept {
             }
         }
     }
+    for (const auto& st : impl_->streams) {
+        if (st != nullptr && st->allocated && !st->pendingDestroy) {
+            ++stats.activeStreamCount;
+            stats.usedStreamBufferBytes += st->ringBuffer.getMemoryBytes();
+        }
+    }
     return stats;
+}
+
+void AudioSystem::bindJobSystem(JobSystem* jobSystem) noexcept {
+    if (impl_ != nullptr) {
+        impl_->jobSystem = jobSystem;
+    }
+}
+
+Result<AudioStreamHandle> AudioSystem::createStream(const AudioStreamDesc& desc) {
+    if (!isInitialized() || impl_ == nullptr) {
+        return Error{.code = ErrorCode::InvalidState,
+                     .message = "Cannot create stream when AudioSystem is not initialized"};
+    }
+    if (desc.filePath.empty() && desc.memoryData.empty()) {
+        return Error{.code = ErrorCode::InvalidArgument,
+                     .message = "AudioStreamDesc requires either filePath or memoryData"};
+    }
+
+    uint32_t freeIdx = kMaxAudioStreams;
+    for (uint32_t i = 0U; i < kMaxAudioStreams; ++i) {
+        if (impl_->streams[i] == nullptr) {
+            freeIdx = i;
+            break;
+        }
+    }
+    if (freeIdx >= kMaxAudioStreams) {
+        return Error{.code = ErrorCode::OutOfMemory,
+                     .message = "AudioSystem stream capacity exhausted"};
+    }
+
+    std::unique_ptr<AudioDecoder> decoder;
+    if (!desc.filePath.empty()) {
+        auto decRes = createDecoderForFile(desc.filePath);
+        if (!decRes.hasValue()) {
+            return decRes.error();
+        }
+        decoder = std::move(decRes.value());
+    } else {
+        decoder = createWavDecoder();
+        auto openRes = decoder->openMemory(desc.memoryData);
+        if (!openRes.hasValue()) {
+            return openRes.error();
+        }
+    }
+
+    const AudioDecoderMetadata meta = decoder->getMetadata();
+    const uint32_t bufFrames = std::clamp(desc.bufferFrames, 1024U, 131072U);
+    const uint32_t threshold = std::clamp(desc.refillThresholdFrames, 256U, bufFrames / 2U);
+    const uint32_t chunkFrames = std::min(4096U, bufFrames / 2U);
+
+    static std::array<uint32_t, kMaxAudioStreams> sStreamGenerations{};
+    uint32_t gen = sStreamGenerations[freeIdx];
+    if (gen == 0U) {
+        gen = 1U;
+    }
+    sStreamGenerations[freeIdx] = (gen + 1U == 0U) ? 1U : (gen + 1U);
+
+    auto slot = std::make_unique<AudioStreamSlot>();
+    slot->generation = gen;
+    slot->allocated = true;
+    slot->pendingDestroy = false;
+    slot->decoder = std::move(decoder);
+    slot->metadata = meta;
+    slot->ringBuffer.initialize(bufFrames, meta.channels);
+    slot->decodeScratch.assign(static_cast<size_t>(chunkFrames) * meta.channels, 0.0F);
+    slot->loop.store(desc.loop, std::memory_order_relaxed);
+    slot->refillThresholdFrames = threshold;
+    slot->refillChunkFrames = chunkFrames;
+    slot->resourceState.store(static_cast<uint8_t>(AudioResourceState::Loading),
+                              std::memory_order_relaxed);
+
+    // Pre-fill initial buffer frames on creation so playback starts without underrun.
+    if (!refillStreamChunk(*slot)) {
+        return Error{.code = ErrorCode::InvalidArgument,
+                     .message = "Failed to pre-fill audio stream buffer"};
+    }
+    slot->resourceState.store(static_cast<uint8_t>(AudioResourceState::Ready),
+                              std::memory_order_release);
+
+    impl_->streams[freeIdx] = std::move(slot);
+    return AudioStreamHandle{freeIdx, gen};
+}
+
+void AudioSystem::destroyStream(AudioStreamHandle handle) noexcept {
+    if (impl_ == nullptr || !handle.isValid() || handle.index >= kMaxAudioStreams) {
+        return;
+    }
+    AudioStreamSlot* s = impl_->streams[handle.index].get();
+    if (s == nullptr || !s->allocated || s->generation != handle.generation) {
+        return;
+    }
+
+    s->cancelRequested.store(true, std::memory_order_release);
+    s->pendingDestroy = true;
+    s->resourceState.store(static_cast<uint8_t>(AudioResourceState::Cancelled),
+                           std::memory_order_release);
+
+    // Stop any active voices referencing this stream.
+    for (uint32_t v = 0U; v < static_cast<uint32_t>(impl_->voiceMeta.size()); ++v) {
+        if (impl_->voiceMeta[v].streamRefCount == &s->activeVoiceRefCount) {
+            const auto vs = static_cast<VoiceState>(
+                impl_->sharedVoiceStates[v].load(std::memory_order_acquire));
+            if (vs == VoiceState::Playing || vs == VoiceState::Paused) {
+                (void)stopVoice(AudioVoiceHandle{v, impl_->voiceMeta[v].generation});
+            }
+        }
+    }
+
+    if (!s->jobInFlight.load(std::memory_order_acquire) &&
+        s->activeVoiceRefCount.load(std::memory_order_acquire) == 0U) {
+        if (s->decoder != nullptr) {
+            s->decoder->close();
+        }
+        impl_->streams[handle.index].reset();
+    }
+}
+
+Result<AudioVoiceHandle> AudioSystem::playStream(AudioStreamHandle stream, float volume,
+                                                 AudioBusHandle bus) {
+    if (!isInitialized() || impl_ == nullptr) {
+        return Error{.code = ErrorCode::InvalidState,
+                     .message = "Cannot play stream when AudioSystem is not initialized"};
+    }
+    uint32_t streamIdx = 0U;
+    AudioStreamSlot* streamSlot = impl_->resolveStream(stream, streamIdx);
+    if (streamSlot == nullptr) {
+        return Error{.code = ErrorCode::HandleResolutionFailed,
+                     .message = "Invalid or stale AudioStreamHandle"};
+    }
+
+    uint32_t busIndex = 0U;
+    if (bus.isValid() && !impl_->resolveBus(bus, busIndex)) {
+        return Error{.code = ErrorCode::HandleResolutionFailed,
+                     .message = "Invalid or stale AudioBusHandle"};
+    }
+
+    impl_->reclaimCompletedAndRetired();
+
+    for (uint32_t i = 0U; i < static_cast<uint32_t>(impl_->voiceMeta.size()); ++i) {
+        const auto s =
+            static_cast<VoiceState>(impl_->sharedVoiceStates[i].load(std::memory_order_acquire));
+        if (s == VoiceState::Idle) {
+            VoiceSlotMeta& meta = impl_->voiceMeta[i];
+            streamSlot->activeVoiceRefCount.fetch_add(1U, std::memory_order_acq_rel);
+            meta.clipHandle = {};
+            meta.busIndex = busIndex;
+            meta.clipRefCount = nullptr;
+            meta.streamRefCount = &streamSlot->activeVoiceRefCount;
+            impl_->sharedVoiceStates[i].store(static_cast<uint8_t>(VoiceState::Playing),
+                                              std::memory_order_release);
+
+            const AudioCommand cmd{
+                .type = AudioCommandType::StartVoice,
+                .slotIndex = i,
+                .generation = meta.generation,
+                .clipPtr = nullptr,
+                .streamRingBuffer = &streamSlot->ringBuffer,
+                .floatArg = std::clamp(volume, 0.0F, 4.0F),
+                .floatArg2 = 1.0F,
+                .u32Arg = busIndex,
+                .boolArg = streamSlot->loop.load(std::memory_order_relaxed),
+            };
+            if (!impl_->commandQueue.tryPush(cmd)) {
+                impl_->releaseVoiceSlot(i);
+                return Error{.code = ErrorCode::OutOfMemory,
+                             .message = "Audio command queue overflow"};
+            }
+            return AudioVoiceHandle{i, meta.generation};
+        }
+    }
+
+    return Error{.code = ErrorCode::OutOfMemory, .message = "Audio voice capacity exhausted"};
+}
+
+Result<void> AudioSystem::seekStream(AudioStreamHandle stream, uint64_t frameIndex) {
+    if (!isInitialized() || impl_ == nullptr) {
+        return Error{.code = ErrorCode::InvalidState, .message = "AudioSystem is not initialized"};
+    }
+    uint32_t streamIdx = 0U;
+    AudioStreamSlot* s = impl_->resolveStream(stream, streamIdx);
+    if (s == nullptr || s->decoder == nullptr) {
+        return Error{.code = ErrorCode::HandleResolutionFailed,
+                     .message = "Invalid or stale AudioStreamHandle"};
+    }
+
+    if (s->jobInFlight.load(std::memory_order_acquire) && impl_->jobSystem != nullptr &&
+        s->activeJob.isValid()) {
+        (void)impl_->jobSystem->wait(s->activeJob);
+        (void)impl_->jobSystem->reclaim(s->activeJob);
+        s->activeJob = JobHandle::invalid();
+        s->jobInFlight.store(false, std::memory_order_release);
+    }
+
+    auto seekRes = s->decoder->seekFrame(frameIndex);
+    if (!seekRes.hasValue()) {
+        return seekRes;
+    }
+    s->ringBuffer.reset();
+    (void)refillStreamChunk(*s);
+    return Result<void>::success();
+}
+
+AudioStreamInfo AudioSystem::getStreamInfo(AudioStreamHandle stream) const noexcept {
+    if (!isInitialized() || impl_ == nullptr) {
+        return AudioStreamInfo{};
+    }
+    uint32_t idx = 0U;
+    const AudioStreamSlot* s = impl_->resolveStream(stream, idx);
+    if (s == nullptr) {
+        return AudioStreamInfo{};
+    }
+    return AudioStreamInfo{
+        .sampleRateHz = s->metadata.sampleRateHz,
+        .channels = s->metadata.channels,
+        .totalFrames = s->metadata.frameCount,
+        .durationSeconds = s->metadata.durationSeconds,
+        .state = static_cast<AudioResourceState>(s->resourceState.load(std::memory_order_acquire)),
+        .underrunCount = s->ringBuffer.getUnderrunCount(),
+        .loop = s->loop.load(std::memory_order_relaxed),
+        .valid = true,
+    };
+}
+
+AudioResourceState AudioSystem::getStreamState(AudioStreamHandle stream) const noexcept {
+    if (!isInitialized() || impl_ == nullptr) {
+        return AudioResourceState::Unloaded;
+    }
+    if (!stream.isValid() || stream.index >= kMaxAudioStreams) {
+        return AudioResourceState::Unloaded;
+    }
+    const AudioStreamSlot* s = impl_->streams[stream.index].get();
+    if (s == nullptr || s->generation != stream.generation) {
+        return AudioResourceState::Unloaded;
+    }
+    return static_cast<AudioResourceState>(s->resourceState.load(std::memory_order_acquire));
+}
+
+uint64_t AudioSystem::getStreamUnderrunCount(AudioStreamHandle stream) const noexcept {
+    if (!isInitialized() || impl_ == nullptr) {
+        return 0ULL;
+    }
+    uint32_t idx = 0U;
+    const AudioStreamSlot* s = impl_->resolveStream(stream, idx);
+    return (s != nullptr) ? s->ringBuffer.getUnderrunCount() : 0ULL;
 }
 
 } // namespace eng::audio

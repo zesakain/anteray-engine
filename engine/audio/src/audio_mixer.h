@@ -8,6 +8,7 @@
 #include "audio/audio_effect.h"
 #include "audio/audio_voice.h"
 #include "audio_command_queue.h"
+#include "audio_ring_buffer.h"
 
 #include <array>
 #include <atomic>
@@ -25,6 +26,7 @@ struct MixVoiceState {
     uint32_t busIndex{0};
     VoiceState state{VoiceState::Idle};
     const AudioClip* clip{nullptr};
+    AudioSampleRingBuffer* streamRingBuffer{nullptr};
     double cursorFrame{0.0};
     float volume{1.0F};
     float pitch{1.0F};

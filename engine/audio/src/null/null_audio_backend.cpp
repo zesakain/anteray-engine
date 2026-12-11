@@ -28,7 +28,7 @@ Result<void> NullAudioBackend::initialize(const AudioConfig& config) {
     capabilities_.supportsDeviceEnumeration = false;
     capabilities_.supportsHotPlug = false;
     capabilities_.supportsSpatialAudio = true;
-    capabilities_.supportsStreaming = false;
+    capabilities_.supportsStreaming = true;
     capabilities_.isHeadless = true;
 
     initialized_ = true;
