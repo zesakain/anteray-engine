@@ -16,7 +16,8 @@
 
 ## Collaborators
 - Uses `engine/core` (`Result<T>`, `Error`, `JobSystem`, logging).
-- Controlled by application runtime / `engine/framework` (future integration in 13F+).
+- Integrated with Flecs ECS and Lua 5.4 via `engine/framework` (`audio_components`, `audio_script_bindings`, `RuntimeSession`).
+- Emits bounded control-thread `AudioVoiceEvent`s (`Started`, `Finished`, `Stopped`, `Error`) without touching the real-time audio callback.
 
 ## Conventions
 - Public headers: `engine/audio/include/audio/`
