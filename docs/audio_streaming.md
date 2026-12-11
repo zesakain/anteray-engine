@@ -28,9 +28,13 @@
 - `AudioSystem::bindJobSystem(JobSystem* jobSystem)` binds the engine's existing `JobSystem` (no ad-hoc `std::thread` creation).
 - During `AudioSystem::update()`, any active stream whose buffered frames drop below `refillThresholdFrames` and does not already have an in-flight decode job submits a bounded decode job to `JobSystem`.
 - If `jobSystem == nullptr`, `AudioSystem::update()` refills synchronously on the calling thread in bounded chunks.
-- **Cancellation & Shutdown**:
+- **Cancellation, Seek & Reclamation**:
   - `AudioSystem::destroyStream(handle)` sets `cancelRequested = true` and `state = AudioResourceState::Cancelled`, stops any voice referencing the stream, and defers slot reclamation until both `jobInFlight == false` and active voice references drop to zero.
-  - `AudioSystem::seekStream(handle, frameIndex)` waits for any in-flight decode job via `JobSystem::wait()`/`reclaim()`, resets the ring buffer, and refills from the target frame.
+  - Voice reference counts (`activeVoiceRefCount`) are only decremented after the audio thread acknowledges `StopVoice` or natural completion via `VoiceState::Retired` (preventing premature destruction while the callback still holds clip/ring-buffer pointers).
+  - `AudioSystem::seekStream(handle, frameIndex)` waits for any in-flight decode job, increments `seekEpoch`, seeks the decoder, and signals `AudioSampleRingBuffer::requestConsumerFlushToWriteCursor()` so only the consumer advances `readFrame_` on the audio thread (preserving strict SPSC ownership).
+  - `AudioSystem::bindJobSystem()` waits for and reclaims all active stream jobs on the previous `JobSystem` before rebinding or unbinding.
+  - Streaming voices perform bounded fractional linear resampling using `metadata.sampleRateHz`, `pitch`, and `dopplerPitchScale`.
+  - `WavAudioDecoder` and `AudioClip::createFromPcm()` sanitize non-finite (`NaN`/`Inf`) and denormal Float32 samples, and `AudioMixer` IIR filters guard against non-finite filter state.
 
 ## 5. Resource Lifecycle & Memory Budget
 
