@@ -482,13 +482,28 @@ void testH1Float32AndDspSanitization() {
     std::cout << "[PASS] testH1Float32AndDspSanitization\n";
 }
 
-// H-2 & H-4: Streaming resampling (44.1k -> 48k, 48k -> 44.1k), pitch, Doppler, and sample rate
-// change
-void testH2AndH4StreamingResamplingAndRateChange(const std::filesystem::path& tempDir) {
-    // Constant 0.5F 44.1 kHz stream -> played at 48 kHz output with pitch=2.0 and doppler=1.5
-    std::vector<float> samples(4096U * 2U, 0.5F);
-    const auto path44 = (tempDir / "h2_44k.wav").string();
-    writeFileBytes(path44, buildFloatWav(44100U, 2U, samples));
+// N-3 & H-4: Deterministic non-constant ramp waveform tests for streaming resampling,
+// sample-rate conversion (44.1k<->48k), pitch, Doppler, loop wrap, underrun, EOS, and seek.
+void testN3StreamingResamplingWaveforms(const std::filesystem::path& tempDir) {
+    constexpr float kSlope = 0.0001F;
+    auto makeRampSamples = [&](uint32_t frames) {
+        std::vector<float> s(static_cast<size_t>(frames) * 2U);
+        for (uint32_t f = 0; f < frames; ++f) {
+            const float v = static_cast<float>(f) * kSlope;
+            s[static_cast<size_t>(f) * 2U] = v;
+            s[static_cast<size_t>(f) * 2U + 1U] = v;
+        }
+        return s;
+    };
+
+    const auto path44 = (tempDir / "n3_44k.wav").string();
+    const auto path48 = (tempDir / "n3_48k.wav").string();
+    const auto pathLoop = (tempDir / "n3_loop.wav").string();
+    const auto pathEos = (tempDir / "n3_eos.wav").string();
+    writeFileBytes(path44, buildFloatWav(44100U, 2U, makeRampSamples(4096U)));
+    writeFileBytes(path48, buildFloatWav(48000U, 2U, makeRampSamples(4096U)));
+    writeFileBytes(pathLoop, buildFloatWav(48000U, 2U, makeRampSamples(256U)));
+    writeFileBytes(pathEos, buildFloatWav(48000U, 2U, makeRampSamples(64U)));
 
     auto mockBackend = std::make_unique<MockControllableBackend>();
     MockControllableBackend* mockPtr = mockBackend.get();
@@ -497,34 +512,192 @@ void testH2AndH4StreamingResamplingAndRateChange(const std::filesystem::path& te
     TEST_CHECK(
         audio.initializeWithBackend(std::move(mockBackend), makeNullConfig(8U, 48000U)).hasValue());
 
-    eng::audio::AudioStreamDesc sdesc{};
-    sdesc.filePath = path44;
-    sdesc.bufferFrames = 4096U;
-    sdesc.refillThresholdFrames = 1024U;
-    sdesc.loop = false;
-    auto stream = audio.createStream(sdesc);
-    TEST_CHECK(stream.hasValue());
+    // A1. 44,100 Hz source -> 48,000 Hz output (rateRatio = 44100/48000 = 0.91875)
+    {
+        auto s44 = audio.createStream({.filePath = path44, .bufferFrames = 4096U});
+        TEST_CHECK(s44.hasValue());
+        auto v44 = audio.playStream(s44.value(), 1.0F);
+        TEST_CHECK(v44.hasValue());
 
-    auto voice = audio.playStream(stream.value(), 1.0F);
-    TEST_CHECK(voice.hasValue());
-    TEST_CHECK(audio.setVoicePitch(voice.value(), 2.0F).hasValue());
-    TEST_CHECK(audio.setVoiceSpatialParams(voice.value(), 1.0F, 1.0F, 1.5F).hasValue());
+        std::vector<float> mix(128U * 2U, 0.0F);
+        audio.renderMixForTesting(mix.data(), 128U, 2U);
+        const double ratio44to48 = 44100.0 / 48000.0;
+        for (uint32_t k : {0U, 10U, 50U, 100U}) {
+            const float expected = static_cast<float>(k * ratio44to48) * kSlope;
+            TEST_CHECK(std::fabs(mix[k * 2U] - expected) < 1e-4F);
+        }
 
-    std::vector<float> mix(128U * 2U, 0.0F);
-    audio.renderMixForTesting(mix.data(), 128U, 2U);
-    TEST_CHECK(std::fabs(mix[0] - 0.5F) < 1e-3F);
+        // H-4: Hot-plug device sample-rate change 48,000 -> 44,100 changes active ratio to 1.0
+        mockPtr->triggerSampleRateChange(44100U);
+        audio.update();
+        TEST_CHECK(audio.getConfig().sampleRateHz == 44100U);
+        audio.renderMixForTesting(mix.data(), 64U, 2U);
+        const float deltaPerFrame = mix[20U * 2U] - mix[19U * 2U];
+        TEST_CHECK(std::fabs(deltaPerFrame - kSlope) < 1e-5F);
 
-    // H-4: simulate device hot-plug changing nativeSampleRateHz from 48000 -> 44100
-    mockPtr->triggerSampleRateChange(44100U);
+        audio.destroyStream(s44.value());
+        audio.renderMixForTesting(mix.data(), 16U, 2U);
+        audio.update();
+    }
+
+    // A2. 48,000 Hz source -> 44,100 Hz output (rateRatio = 48000/44100)
+    {
+        auto s48 = audio.createStream({.filePath = path48, .bufferFrames = 4096U});
+        TEST_CHECK(s48.hasValue());
+        auto v48 = audio.playStream(s48.value(), 1.0F);
+        TEST_CHECK(v48.hasValue());
+
+        std::vector<float> mix(128U * 2U, 0.0F);
+        audio.renderMixForTesting(mix.data(), 128U, 2U);
+        const double ratio48to44 = 48000.0 / 44100.0;
+        for (uint32_t k : {0U, 10U, 50U, 100U}) {
+            const float expected = static_cast<float>(k * ratio48to44) * kSlope;
+            TEST_CHECK(std::fabs(mix[k * 2U] - expected) < 1e-4F);
+        }
+
+        audio.destroyStream(s48.value());
+        audio.renderMixForTesting(mix.data(), 16U, 2U);
+        audio.update();
+    }
+
+    // Restore 48,000 Hz output for remaining tests
+    mockPtr->triggerSampleRateChange(48000U);
     audio.update();
-    TEST_CHECK(audio.getConfig().sampleRateHz == 44100U);
 
-    audio.renderMixForTesting(mix.data(), 128U, 2U);
-    TEST_CHECK(std::fabs(mix[0] - 0.5F) < 1e-3F);
+    // B & C. Pitch (<1.0, 1.0, >1.0) and Doppler (<1.0, 1.0, >1.0) applied exactly once
+    {
+        auto s48 = audio.createStream({.filePath = path48, .bufferFrames = 4096U});
+        TEST_CHECK(s48.hasValue());
+        auto v = audio.playStream(s48.value(), 1.0F);
+        TEST_CHECK(v.hasValue());
+        std::vector<float> mix(32U * 2U, 0.0F);
 
-    audio.destroyStream(stream.value());
+        // Equal rate, pitch=1.0, doppler=1.0 -> delta = 1.0 * kSlope
+        audio.renderMixForTesting(mix.data(), 32U, 2U);
+        TEST_CHECK(std::fabs((mix[20U * 2U] - mix[19U * 2U]) - kSlope) < 1e-5F);
+
+        // Pitch = 0.5 -> delta = 0.5 * kSlope
+        TEST_CHECK(audio.setVoicePitch(v.value(), 0.5F).hasValue());
+        audio.renderMixForTesting(mix.data(), 32U, 2U);
+        TEST_CHECK(std::fabs((mix[20U * 2U] - mix[19U * 2U]) - (0.5F * kSlope)) < 1e-5F);
+
+        // Pitch = 2.0 -> delta = 2.0 * kSlope
+        TEST_CHECK(audio.setVoicePitch(v.value(), 2.0F).hasValue());
+        audio.renderMixForTesting(mix.data(), 32U, 2U);
+        TEST_CHECK(std::fabs((mix[20U * 2U] - mix[19U * 2U]) - (2.0F * kSlope)) < 1e-5F);
+
+        // Pitch = 1.0, Doppler = 1.5 -> delta = 1.5 * kSlope (applied once, not 2.25)
+        TEST_CHECK(audio.setVoicePitch(v.value(), 1.0F).hasValue());
+        TEST_CHECK(audio.setVoiceSpatialParams(v.value(), 1.0F, 1.0F, 1.5F).hasValue());
+        audio.renderMixForTesting(mix.data(), 32U, 2U);
+        TEST_CHECK(std::fabs((mix[20U * 2U] - mix[19U * 2U]) - (1.5F * kSlope)) < 1e-5F);
+
+        // Doppler = 0.75 -> delta = 0.75 * kSlope
+        TEST_CHECK(audio.setVoiceSpatialParams(v.value(), 1.0F, 1.0F, 0.75F).hasValue());
+        audio.renderMixForTesting(mix.data(), 32U, 2U);
+        TEST_CHECK(std::fabs((mix[20U * 2U] - mix[19U * 2U]) - (0.75F * kSlope)) < 1e-5F);
+
+        audio.destroyStream(s48.value());
+        audio.renderMixForTesting(mix.data(), 16U, 2U);
+        audio.update();
+    }
+
+    // D. Fractional loop boundary (256 frames, pitch = 1.3)
+    {
+        auto sLoop = audio.createStream({.filePath = pathLoop,
+                                         .bufferFrames = 1024U,
+                                         .refillThresholdFrames = 256U,
+                                         .loop = true});
+        TEST_CHECK(sLoop.hasValue());
+        auto v = audio.playStream(sLoop.value(), 1.0F);
+        TEST_CHECK(v.hasValue());
+        TEST_CHECK(audio.setVoicePitch(v.value(), 1.3F).hasValue());
+
+        std::vector<float> mix(300U * 2U, 0.0F);
+        audio.update();
+        audio.renderMixForTesting(mix.data(), 300U, 2U);
+        for (uint32_t f = 0; f < 300U; ++f) {
+            TEST_CHECK(std::isfinite(mix[f * 2U]));
+            TEST_CHECK(mix[f * 2U] >= 0.0F && mix[f * 2U] <= 255.0F * kSlope + 1e-4F);
+        }
+        TEST_CHECK(audio.isVoiceActive(v.value()));
+
+        audio.destroyStream(sLoop.value());
+        audio.renderMixForTesting(mix.data(), 16U, 2U);
+        audio.update();
+    }
+
+    // E. Underrun during fractional resampling + clean recovery
+    {
+        auto sUnderrun = audio.createStream(
+            {.filePath = path44, .bufferFrames = 1024U, .refillThresholdFrames = 256U});
+        TEST_CHECK(sUnderrun.hasValue());
+        auto v = audio.playStream(sUnderrun.value(), 1.0F);
+        TEST_CHECK(v.hasValue());
+
+        std::vector<float> mix(512U * 2U, 0.0F);
+        // Drain initial 512-frame prefill + force underrun without calling update()
+        audio.renderMixForTesting(mix.data(), 512U, 2U);
+        audio.renderMixForTesting(mix.data(), 256U, 2U);
+        TEST_CHECK(audio.getStreamUnderrunCount(sUnderrun.value()) > 0U);
+        // After remaining ~41 prefilled frames drain (44.1k->48k ratio < 1), tail is silence
+        TEST_CHECK(std::fabs(mix[200U * 2U]) < 1e-6F);
+
+        // Refill via update() and verify ramp resumes cleanly
+        audio.update();
+        audio.renderMixForTesting(mix.data(), 64U, 2U);
+        TEST_CHECK(mix[10U * 2U] > 0.0F);
+
+        audio.destroyStream(sUnderrun.value());
+        audio.renderMixForTesting(mix.data(), 16U, 2U);
+        audio.update();
+    }
+
+    // F. EOS during fractional interpolation (64 frames, pitch = 1.3)
+    {
+        auto sEos = audio.createStream({.filePath = pathEos, .bufferFrames = 1024U});
+        TEST_CHECK(sEos.hasValue());
+        auto v = audio.playStream(sEos.value(), 1.0F);
+        TEST_CHECK(v.hasValue());
+        TEST_CHECK(audio.setVoicePitch(v.value(), 1.3F).hasValue());
+
+        std::vector<float> mix(128U * 2U, 0.0F);
+        audio.renderMixForTesting(mix.data(), 128U, 2U);
+        // Tail past EOS must be silence
+        TEST_CHECK(std::fabs(mix[120U * 2U]) < 1e-6F);
+        audio.update();
+        TEST_CHECK(!audio.isVoiceActive(v.value()));
+        TEST_CHECK(audio.getActiveVoiceCount() == 0U);
+
+        audio.destroyStream(sEos.value());
+        audio.update();
+    }
+
+    // G. Seek + resampling interaction (old interpolation history must be discarded)
+    {
+        auto sSeek = audio.createStream({.filePath = path48, .bufferFrames = 2048U});
+        TEST_CHECK(sSeek.hasValue());
+        auto v = audio.playStream(sSeek.value(), 1.0F);
+        TEST_CHECK(v.hasValue());
+        TEST_CHECK(audio.setVoicePitch(v.value(), 1.25F).hasValue());
+
+        std::vector<float> mix(64U * 2U, 0.0F);
+        audio.renderMixForTesting(mix.data(), 64U, 2U);
+        TEST_CHECK(mix[0] < 0.01F);
+
+        TEST_CHECK(audio.seekStream(sSeek.value(), 2048U).hasValue());
+        audio.renderMixForTesting(mix.data(), 64U, 2U);
+        // First sample after seek to frame 2048 must be ~0.2048F, with slope 1.25 * kSlope
+        TEST_CHECK(std::fabs(mix[0] - (2048.0F * kSlope)) < 1e-4F);
+        TEST_CHECK(std::fabs((mix[20U * 2U] - mix[19U * 2U]) - (1.25F * kSlope)) < 1e-5F);
+
+        audio.destroyStream(sSeek.value());
+        audio.renderMixForTesting(mix.data(), 16U, 2U);
+        audio.update();
+    }
+
     audio.shutdown();
-    std::cout << "[PASS] testH2AndH4StreamingResamplingAndRateChange\n";
+    std::cout << "[PASS] testN3StreamingResamplingWaveforms\n";
 }
 
 // M-1 & M-2: Dirty-bus sync & hash-collision path check
@@ -668,7 +841,7 @@ int main() {
     testN1VoiceLifecycleRaceAndReclamation();
     testC2AndH3ConcurrentSeekAndJobSystemRebind(tempDir);
     testH1Float32AndDspSanitization();
-    testH2AndH4StreamingResamplingAndRateChange(tempDir);
+    testN3StreamingResamplingWaveforms(tempDir);
     testM1AndM2DirtyBusSyncAndHashCollision(tempDir);
     testN2OwnerThreadAffinity(tempDir);
 
