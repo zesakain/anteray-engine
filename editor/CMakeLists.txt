@@ -78,6 +78,7 @@ add_library(editor_lib STATIC
     src/selection_model.cpp
     src/ui_helpers.cpp
     src/workspace_manager.cpp
+    src/audio_editor_service.cpp
     src/panels/hierarchy_panel.cpp
     src/panels/inspector_panel.cpp
     src/panels/viewport_panel.cpp
@@ -86,6 +87,7 @@ add_library(editor_lib STATIC
     src/panels/conductor_panel.cpp
     src/panels/content_browser_panel.cpp
     src/panels/settings_panel.cpp
+    src/panels/audio_panel.cpp
 )
 add_library(anteray::editor_lib ALIAS editor_lib)
 
@@ -111,6 +113,7 @@ target_link_libraries(editor_lib
         anteray::engine_physics
         anteray::engine_render
         anteray::engine_anim
+        anteray::engine_audio
         anteray::engine_script
     PRIVATE
         imgui_static

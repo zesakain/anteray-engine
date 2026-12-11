@@ -2,10 +2,13 @@
 /// @brief Primary engine executable for Hikari: Two-State Conductor over Shared World.
 
 #include "anim/animation_components.h"
+#include "audio/audio_system.h"
 #include "core/job_system.h"
 #include "core/log.h"
 #include "core/time.h"
 #include "core/time/cpu_profiler.h"
+#include "framework/audio_components.h"
+#include "framework/audio_script_bindings.h"
 #include "framework/character_animation.h"
 #include "framework/character_components.h"
 #include "framework/conductor.h"
@@ -292,8 +295,22 @@ int main(int argc, char* argv[]) {
         render::registerRenderComponents(world);
         framework::registerCharacterComponents(world);
         framework::registerCharacterAnimationComponents(world);
+        framework::registerAudioComponents(world);
         world.getRawWorld().component<framework::ThirdPersonCameraComponent>(
             "ThirdPersonCameraComponent");
+
+        audio::AudioSystem audioSystem;
+        audio::AudioConfig audioConfig{};
+        audioConfig.backendType =
+            headless ? audio::AudioBackendType::Null : audio::AudioBackendType::Auto;
+        audioConfig.allowNullFallback = true;
+        if (audioSystem.initialize(audioConfig).hasValue()) {
+            audioSystem.bindJobSystem(&jobSystem);
+            ENG_LOG_FORMAT(LogLevel::Info, "Audio", "AudioSystem initialized (%s)",
+                           std::string(audioSystem.getActiveBackendName()).c_str());
+        } else {
+            ENG_LOG_WARN("Audio", "AudioSystem initialization failed; continuing without audio");
+        }
 
         (void)scriptEngine.initialize();
         scriptEngine.bindWorld(&world);
@@ -305,6 +322,14 @@ end
 )");
         script::registerScriptComponents(world);
         script::registerScriptSystems(world, scriptEngine);
+#if !defined(ANTERAY_BUILD_EDITOR)
+        framework::AudioScriptBridge runtimeAudioScriptBridge;
+        if (audioSystem.isInitialized()) {
+            framework::registerAudioSystems(world, audioSystem);
+            (void)framework::registerAudioScriptBindings(scriptEngine, audioSystem);
+            runtimeAudioScriptBridge.bind(&scriptEngine, &audioSystem);
+        }
+#endif
 
         ui::UiSystem uiSystem;
         (void)uiSystem.initialize({.width = 1280, .height = 720}, *rhiDevice);
@@ -366,9 +391,11 @@ body {
             return std::make_pair(std::make_unique<StateAMode>(), std::make_unique<StateBMode>());
         };
         framework::RuntimeSession runtimeSession(sessionConfig);
+        runtimeSession.setAudioSystem(&audioSystem);
         editor::EditorEngine editorEngine;
         if (editorEngine.initialize(*rhiDevice)) {
             editorEngine.bindJobSystem(&jobSystem);
+            editorEngine.bindAudioSystem(&audioSystem);
             editorEngine.bindRuntimeSession(&runtimeSession);
             editorEngine.bindWorld(&world);
             editorEngine.bindConductor(&conductor);
@@ -555,6 +582,10 @@ body {
                     }
 #else
                     conductor.update(fixedStep);
+                    if (audioSystem.isInitialized()) {
+                        audioSystem.update();
+                        runtimeAudioScriptBridge.update();
+                    }
 #endif
                     uiSystem.update(fixedStep);
                 }
@@ -737,11 +768,14 @@ body {
         // 8. Graceful Reverse Shutdown
 #if defined(ANTERAY_BUILD_EDITOR)
         editorEngine.shutdown();
+#else
+        runtimeAudioScriptBridge.reset();
 #endif
         conductor.shutdown();
         uiSystem.shutdown();
         scriptEngine.unbindWorld();
         scriptEngine.shutdown();
+        audioSystem.shutdown();
     } // Subsystems (editorEngine, conductor, uiSystem, world, scriptEngine, physicsWorld) destroyed
       // here
 
