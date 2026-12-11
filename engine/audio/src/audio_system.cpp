@@ -1490,6 +1490,68 @@ AudioBusHandle AudioSystem::findBusByName(std::string_view name) const noexcept 
     return {};
 }
 
+std::string_view AudioSystem::getBusName(AudioBusHandle bus) const noexcept {
+    if (!isInitialized() || impl_ == nullptr) {
+        return {};
+    }
+    uint32_t idx = 0U;
+    if (!impl_->resolveBus(bus, idx)) {
+        return {};
+    }
+    return std::string_view(impl_->busMeta[idx].name.data());
+}
+
+uint32_t AudioSystem::enumerateBuses(std::span<AudioBusHandle> outBuses) const noexcept {
+    if (!isInitialized() || impl_ == nullptr) {
+        return 0U;
+    }
+    uint32_t count = 0U;
+    for (uint32_t i = 0U; i < kMaxAudioBuses && count < outBuses.size(); ++i) {
+        if (impl_->busMeta[i].allocated) {
+            outBuses[count++] = AudioBusHandle{i, impl_->busMeta[i].generation};
+        }
+    }
+    return count;
+}
+
+AudioEffectParams AudioSystem::getBusEffectParams(AudioBusHandle bus,
+                                                  uint32_t slotIndex) const noexcept {
+    if (!isInitialized() || impl_ == nullptr || slotIndex >= kMaxEffectsPerBus) {
+        return AudioEffectParams{};
+    }
+    uint32_t idx = 0U;
+    if (!impl_->resolveBus(bus, idx)) {
+        return AudioEffectParams{};
+    }
+    return impl_->busMeta[idx].effects[slotIndex];
+}
+
+uint32_t
+AudioSystem::enumerateActiveVoices(std::span<AudioVoiceDebugInfo> outVoices) const noexcept {
+    if (!isInitialized() || impl_ == nullptr) {
+        return 0U;
+    }
+    uint32_t count = 0U;
+    for (uint32_t i = 0U;
+         i < static_cast<uint32_t>(impl_->voiceMeta.size()) && count < outVoices.size(); ++i) {
+        const auto s =
+            static_cast<VoiceState>(impl_->sharedVoiceStates[i].load(std::memory_order_acquire));
+        if (s != VoiceState::Playing && s != VoiceState::Paused) {
+            continue;
+        }
+        const VoiceSlotMeta& meta = impl_->voiceMeta[i];
+        const uint32_t busIdx = meta.busIndex < kMaxAudioBuses ? meta.busIndex : 0U;
+        outVoices[count++] = AudioVoiceDebugInfo{
+            .voice = AudioVoiceHandle{i, meta.generation},
+            .clip = meta.clipHandle,
+            .bus = AudioBusHandle{busIdx, impl_->busMeta[busIdx].generation},
+            .state = s,
+            .isStreaming = (meta.streamRefCount != nullptr),
+        };
+    }
+    return count;
+}
+
 Result<void> AudioSystem::setVoiceBus(AudioVoiceHandle voice, AudioBusHandle bus) {
     if (!isInitialized() || impl_ == nullptr) {
         return Error{.code = ErrorCode::InvalidState, .message = "AudioSystem is not initialized"};

@@ -163,8 +163,14 @@ public:
     [[nodiscard]] Result<void> setBusSolo(AudioBusHandle bus, bool solo) noexcept;
     [[nodiscard]] Result<void> setBusActive(AudioBusHandle bus, bool active) noexcept;
     [[nodiscard]] AudioBusInfo getBusInfo(AudioBusHandle bus) const noexcept;
+    [[nodiscard]] std::string_view getBusName(AudioBusHandle bus) const noexcept;
     [[nodiscard]] bool isBusValid(AudioBusHandle bus) const noexcept;
     [[nodiscard]] AudioBusHandle findBusByName(std::string_view name) const noexcept;
+    [[nodiscard]] uint32_t enumerateBuses(std::span<AudioBusHandle> outBuses) const noexcept;
+    [[nodiscard]] AudioEffectParams getBusEffectParams(AudioBusHandle bus,
+                                                       uint32_t slotIndex) const noexcept;
+    [[nodiscard]] uint32_t
+    enumerateActiveVoices(std::span<AudioVoiceDebugInfo> outVoices) const noexcept;
 
     /// Routes an active voice to `bus` (or Master if `bus` is default/invalid handle).
     [[nodiscard]] Result<void> setVoiceBus(AudioVoiceHandle voice, AudioBusHandle bus);

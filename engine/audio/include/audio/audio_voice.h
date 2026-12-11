@@ -60,4 +60,14 @@ struct AudioVoiceEvent {
     ErrorCode errorCode{ErrorCode::Ok};
 };
 
+/// @struct AudioVoiceDebugInfo
+/// @brief Read-only snapshot of an active or paused voice for editor/telemetry inspection.
+struct AudioVoiceDebugInfo {
+    AudioVoiceHandle voice{};
+    AudioClipHandle clip{};
+    AudioBusHandle bus{};
+    VoiceState state{VoiceState::Idle};
+    bool isStreaming{false};
+};
+
 } // namespace eng::audio
