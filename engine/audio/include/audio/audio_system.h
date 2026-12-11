@@ -20,7 +20,9 @@
 #include "audio/audio_backend.h"
 #include "audio/audio_bus.h"
 #include "audio/audio_clip.h"
+#include "audio/audio_decoder.h"
 #include "audio/audio_effect.h"
+#include "audio/audio_resource.h"
 #include "audio/audio_spatial.h"
 #include "audio/audio_types.h"
 #include "audio/audio_voice.h"
@@ -156,6 +158,23 @@ public:
 
     /// Removes an effect from `slotIndex` on `bus`.
     [[nodiscard]] Result<void> removeBusEffect(AudioBusHandle bus, uint32_t slotIndex);
+
+    // -------------------------------------------------------------------------
+    // Preloaded Resource Cache & Streaming (Milestone 13E)
+    // -------------------------------------------------------------------------
+
+    /// Loads and caches a preloaded clip from disk (`filePath`), reusing an existing cached
+    /// handle if present and evicting unreferenced LRU clips when over `budgetBytes`.
+    [[nodiscard]] Result<AudioClipHandle> loadClipFromFile(std::string_view filePath);
+
+    /// Unloads a cached preloaded clip by path (deferred if active voices still reference it).
+    void unloadCachedClip(std::string_view filePath) noexcept;
+
+    /// Sets the memory budget for cached preloaded clips + streaming buffers (default 64 MiB).
+    void setResourceMemoryBudget(size_t budgetBytes) noexcept;
+
+    /// Returns observable cache usage, hit/miss, and eviction statistics.
+    [[nodiscard]] AudioCacheStats getCacheStats() const noexcept;
 
     /// Deterministic offline/headless mixing helper: drains queued commands and mixes
     /// `frameCount` frames into `outSamples` (size must be >= `frameCount * channels`).

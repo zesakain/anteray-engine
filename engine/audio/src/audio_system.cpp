@@ -21,6 +21,15 @@ namespace {
 
 constexpr uint32_t kMaxClipCapacity = 256U;
 
+[[nodiscard]] constexpr uint64_t fnv1a64(std::string_view sv) noexcept {
+    uint64_t h = 14695981039346656037ULL;
+    for (unsigned char c : sv) {
+        h ^= static_cast<uint64_t>(c);
+        h *= 1099511628211ULL;
+    }
+    return h;
+}
+
 const AudioCapabilities kUninitializedCapabilities{
     .backendName = "None",
     .nativeFormat = AudioSampleFormat::Unknown,
@@ -39,25 +48,39 @@ const AudioCapabilities kUninitializedCapabilities{
 struct AudioClipSlot {
     AudioClip clip{};
     std::atomic<uint32_t> activeVoiceRefCount{0};
+    uint64_t pathHash{0};
+    uint64_t lastUsedTick{0};
+    size_t memoryBytes{0};
     bool pendingDestroy{false};
 
     AudioClipSlot() = default;
-    explicit AudioClipSlot(AudioClip c) : clip(std::move(c)) {}
+    explicit AudioClipSlot(AudioClip c, uint64_t hash = 0U, uint64_t tick = 0U)
+        : clip(std::move(c)), pathHash(hash), lastUsedTick(tick),
+          memoryBytes(clip.getSamples().size() * sizeof(float)) {}
     AudioClipSlot(const AudioClipSlot&) = delete;
     AudioClipSlot& operator=(const AudioClipSlot&) = delete;
     AudioClipSlot(AudioClipSlot&& other) noexcept
         : clip(std::move(other.clip)),
           activeVoiceRefCount(other.activeVoiceRefCount.load(std::memory_order_relaxed)),
-          pendingDestroy(other.pendingDestroy) {}
+          pathHash(other.pathHash), lastUsedTick(other.lastUsedTick),
+          memoryBytes(other.memoryBytes), pendingDestroy(other.pendingDestroy) {}
     AudioClipSlot& operator=(AudioClipSlot&& other) noexcept {
         if (this != &other) {
             clip = std::move(other.clip);
             activeVoiceRefCount.store(other.activeVoiceRefCount.load(std::memory_order_relaxed),
                                       std::memory_order_relaxed);
+            pathHash = other.pathHash;
+            lastUsedTick = other.lastUsedTick;
+            memoryBytes = other.memoryBytes;
             pendingDestroy = other.pendingDestroy;
         }
         return *this;
     }
+};
+
+struct CachedClipRef {
+    uint64_t pathHash{0};
+    AudioClipHandle handle{};
 };
 
 struct VoiceSlotMeta {
@@ -85,6 +108,12 @@ struct AudioSystem::Impl {
     std::vector<std::byte> clipStorage{};
     std::unique_ptr<SlotMap<AudioClipSlot>> clips{};
     std::vector<AudioClipHandle> pendingDestroyClips{};
+    std::vector<CachedClipRef> cachedClipRefs{};
+    size_t resourceBudgetBytes{64ULL * 1024ULL * 1024ULL};
+    uint64_t cacheTick{1U};
+    uint64_t cacheHits{0U};
+    uint64_t cacheMisses{0U};
+    uint64_t cacheEvictions{0U};
 
     std::vector<VoiceSlotMeta> voiceMeta{};
     std::vector<std::atomic<uint8_t>> sharedVoiceStates{};
@@ -119,6 +148,12 @@ struct AudioSystem::Impl {
         clips = std::make_unique<SlotMap<AudioClipSlot>>(clipStorage.data(), kMaxClipCapacity);
         pendingDestroyClips.clear();
         pendingDestroyClips.reserve(32);
+        cachedClipRefs.clear();
+        cachedClipRefs.reserve(64);
+        cacheTick = 1U;
+        cacheHits = 0U;
+        cacheMisses = 0U;
+        cacheEvictions = 0U;
 
         voiceMeta = std::vector<VoiceSlotMeta>(maxVoices);
         sharedVoiceStates = std::vector<std::atomic<uint8_t>>(maxVoices);
@@ -170,6 +205,7 @@ struct AudioSystem::Impl {
         sharedVoiceStates.clear();
         voiceMeta.clear();
         pendingDestroyClips.clear();
+        cachedClipRefs.clear();
         if (clips != nullptr) {
             clips->clear();
             clips.reset();
@@ -1156,6 +1192,175 @@ Result<void> AudioSystem::removeBusEffect(AudioBusHandle bus, uint32_t slotIndex
         return Error{.code = ErrorCode::OutOfMemory, .message = "Audio command queue overflow"};
     }
     return Result<void>::success();
+}
+
+Result<AudioClipHandle> AudioSystem::loadClipFromFile(std::string_view filePath) {
+    if (!isInitialized() || impl_ == nullptr || impl_->clips == nullptr) {
+        return Error{.code = ErrorCode::InvalidState,
+                     .message = "Cannot load clip when AudioSystem is not initialized"};
+    }
+    if (filePath.empty()) {
+        return Error{.code = ErrorCode::InvalidArgument, .message = "Audio file path is empty"};
+    }
+
+    const uint64_t hash = fnv1a64(filePath);
+    for (size_t i = 0; i < impl_->cachedClipRefs.size();) {
+        const CachedClipRef& ref = impl_->cachedClipRefs[i];
+        AudioClipSlot* existing = impl_->clips->get(ref.handle);
+        if (existing == nullptr || existing->pendingDestroy) {
+            impl_->cachedClipRefs[i] = impl_->cachedClipRefs.back();
+            impl_->cachedClipRefs.pop_back();
+            continue;
+        }
+        if (ref.pathHash == hash) {
+            existing->lastUsedTick = ++impl_->cacheTick;
+            ++impl_->cacheHits;
+            return ref.handle;
+        }
+        ++i;
+    }
+
+    ++impl_->cacheMisses;
+
+    auto decRes = createDecoderForFile(filePath);
+    if (!decRes.hasValue()) {
+        return decRes.error();
+    }
+    auto& decoder = decRes.value();
+    const AudioDecoderMetadata meta = decoder->getMetadata();
+    if (meta.frameCount == 0U || meta.channels == 0U ||
+        meta.frameCount > (256ULL * 1024ULL * 1024ULL) / meta.channels) {
+        return Error{.code = ErrorCode::InvalidArgument,
+                     .message = "Decoded audio clip exceeds maximum supported frame count"};
+    }
+
+    const size_t totalSamples = static_cast<size_t>(meta.frameCount) * meta.channels;
+    const size_t neededBytes = totalSamples * sizeof(float);
+    if (neededBytes > impl_->resourceBudgetBytes) {
+        return Error{.code = ErrorCode::OutOfMemory,
+                     .message = "Audio clip exceeds configured resource memory budget"};
+    }
+
+    // Evict unreferenced LRU cached clips if needed to fit within budgetBytes
+    auto computeUsedClipBytes = [&]() -> size_t {
+        size_t sum = 0U;
+        for (const auto& ref : impl_->cachedClipRefs) {
+            if (const AudioClipSlot* s = impl_->clips->get(ref.handle)) {
+                sum += s->memoryBytes;
+            }
+        }
+        return sum;
+    };
+
+    while (computeUsedClipBytes() + neededBytes > impl_->resourceBudgetBytes) {
+        size_t victimIdx = impl_->cachedClipRefs.size();
+        uint64_t oldestTick = UINT64_MAX;
+        for (size_t i = 0; i < impl_->cachedClipRefs.size(); ++i) {
+            const AudioClipSlot* s = impl_->clips->get(impl_->cachedClipRefs[i].handle);
+            if (s != nullptr && !s->pendingDestroy &&
+                s->activeVoiceRefCount.load(std::memory_order_acquire) == 0U &&
+                s->lastUsedTick < oldestTick) {
+                oldestTick = s->lastUsedTick;
+                victimIdx = i;
+            }
+        }
+        if (victimIdx >= impl_->cachedClipRefs.size()) {
+            return Error{.code = ErrorCode::OutOfMemory,
+                         .message = "Audio resource budget exhausted (active clips cannot be "
+                                    "evicted)"};
+        }
+        const AudioClipHandle victimHandle = impl_->cachedClipRefs[victimIdx].handle;
+        impl_->cachedClipRefs[victimIdx] = impl_->cachedClipRefs.back();
+        impl_->cachedClipRefs.pop_back();
+        (void)impl_->clips->erase(victimHandle);
+        ++impl_->cacheEvictions;
+    }
+
+    std::vector<float> pcm(totalSamples);
+    uint64_t framesDecoded = 0U;
+    while (framesDecoded < meta.frameCount) {
+        const uint32_t want =
+            static_cast<uint32_t>(std::min<uint64_t>(4096U, meta.frameCount - framesDecoded));
+        auto readRes = decoder->readFrames(pcm.data() + (framesDecoded * meta.channels), want);
+        if (!readRes.hasValue()) {
+            return readRes.error();
+        }
+        if (readRes.value() == 0U) {
+            break;
+        }
+        framesDecoded += readRes.value();
+    }
+    decoder->close();
+
+    if (framesDecoded == 0U) {
+        return Error{.code = ErrorCode::InvalidArgument,
+                     .message = "Audio decoder produced zero frames"};
+    }
+
+    auto clipRes = AudioClip::createFromPcm({
+        .format = AudioSampleFormat::Float32,
+        .sampleRateHz = meta.sampleRateHz,
+        .channels = meta.channels,
+        .frameCount = static_cast<uint32_t>(framesDecoded),
+        .floatSamples =
+            std::span<const float>(pcm.data(), static_cast<size_t>(framesDecoded) * meta.channels),
+    });
+    if (!clipRes.hasValue()) {
+        return clipRes.error();
+    }
+
+    AudioClipHandle handle =
+        impl_->clips->emplace(std::move(clipRes.value()), hash, ++impl_->cacheTick);
+    if (!handle.isValid()) {
+        return Error{.code = ErrorCode::OutOfMemory,
+                     .message = "AudioSystem clip registry capacity exhausted"};
+    }
+    impl_->cachedClipRefs.push_back(CachedClipRef{.pathHash = hash, .handle = handle});
+    return handle;
+}
+
+void AudioSystem::unloadCachedClip(std::string_view filePath) noexcept {
+    if (!isInitialized() || impl_ == nullptr || impl_->clips == nullptr || filePath.empty()) {
+        return;
+    }
+    const uint64_t hash = fnv1a64(filePath);
+    for (size_t i = 0; i < impl_->cachedClipRefs.size(); ++i) {
+        if (impl_->cachedClipRefs[i].pathHash == hash) {
+            const AudioClipHandle h = impl_->cachedClipRefs[i].handle;
+            impl_->cachedClipRefs[i] = impl_->cachedClipRefs.back();
+            impl_->cachedClipRefs.pop_back();
+            destroyClip(h);
+            return;
+        }
+    }
+}
+
+void AudioSystem::setResourceMemoryBudget(size_t budgetBytes) noexcept {
+    if (impl_ != nullptr) {
+        impl_->resourceBudgetBytes = budgetBytes;
+    }
+}
+
+AudioCacheStats AudioSystem::getCacheStats() const noexcept {
+    AudioCacheStats stats{};
+    if (impl_ == nullptr) {
+        return stats;
+    }
+    stats.budgetBytes = impl_->resourceBudgetBytes;
+    stats.evictionCount = impl_->cacheEvictions;
+    stats.cacheHits = impl_->cacheHits;
+    stats.cacheMisses = impl_->cacheMisses;
+    if (impl_->clips != nullptr) {
+        for (const auto& ref : impl_->cachedClipRefs) {
+            if (const AudioClipSlot* s = impl_->clips->get(ref.handle)) {
+                if (!s->pendingDestroy) {
+                    ++stats.loadedClipCount;
+                    stats.usedClipBytes += s->memoryBytes;
+                }
+            }
+        }
+    }
+    return stats;
 }
 
 } // namespace eng::audio
