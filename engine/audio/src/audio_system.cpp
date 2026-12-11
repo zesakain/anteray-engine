@@ -92,6 +92,7 @@ struct VoiceSlotMeta {
     AudioClipHandle clipHandle{};
     std::atomic<uint32_t>* clipRefCount{nullptr};
     std::atomic<uint32_t>* streamRefCount{nullptr};
+    bool needsStopRetry{false};
 };
 
 struct AudioStreamSlot {
@@ -325,7 +326,7 @@ struct AudioSystem::Impl {
         }
         const auto s = static_cast<VoiceState>(
             sharedVoiceStates[handle.index].load(std::memory_order_acquire));
-        if (s == VoiceState::Idle || s == VoiceState::Stopping) {
+        if (s == VoiceState::Idle || s == VoiceState::Stopping || s == VoiceState::Retired) {
             return false;
         }
         outIndex = handle.index;
@@ -447,6 +448,7 @@ struct AudioSystem::Impl {
         }
         meta.clipHandle = {};
         meta.busIndex = 0U;
+        meta.needsStopRetry = false;
         sharedVoiceStates[idx].store(static_cast<uint8_t>(VoiceState::Idle),
                                      std::memory_order_release);
         ++meta.generation;
@@ -523,7 +525,15 @@ struct AudioSystem::Impl {
         for (uint32_t i = 0; i < static_cast<uint32_t>(voiceMeta.size()); ++i) {
             const auto s =
                 static_cast<VoiceState>(sharedVoiceStates[i].load(std::memory_order_acquire));
-            if (s == VoiceState::Stopping) {
+            if (s == VoiceState::Stopping && voiceMeta[i].needsStopRetry) {
+                if (commandQueue.tryPush(AudioCommand{
+                        .type = AudioCommandType::StopVoice,
+                        .slotIndex = i,
+                        .generation = voiceMeta[i].generation,
+                    })) {
+                    voiceMeta[i].needsStopRetry = false;
+                }
+            } else if (s == VoiceState::Retired) {
                 releaseVoiceSlot(i);
             }
         }
@@ -867,12 +877,14 @@ Result<void> AudioSystem::stopVoice(AudioVoiceHandle voice) {
         return Error{.code = ErrorCode::HandleResolutionFailed,
                      .message = "Invalid or stale AudioVoiceHandle"};
     }
+    impl_->sharedVoiceStates[idx].store(static_cast<uint8_t>(VoiceState::Stopping),
+                                        std::memory_order_release);
     const bool pushed = impl_->commandQueue.tryPush(AudioCommand{
         .type = AudioCommandType::StopVoice,
         .slotIndex = idx,
         .generation = voice.generation,
     });
-    impl_->releaseVoiceSlot(idx);
+    impl_->voiceMeta[idx].needsStopRetry = !pushed;
     if (!pushed) {
         return Error{.code = ErrorCode::OutOfMemory, .message = "Audio command queue overflow"};
     }

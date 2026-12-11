@@ -77,16 +77,22 @@ void applyCommand(const AudioCommand& cmd, std::span<MixVoiceState> mixVoices,
         mv.loop = cmd.boolArg;
         const bool hasClip = (mv.clip != nullptr && mv.clip->isValid());
         const bool hasStream = (mv.streamRingBuffer != nullptr);
-        mv.state = (hasClip || hasStream) ? VoiceState::Playing : VoiceState::Stopping;
-        if (mv.state == VoiceState::Stopping && cmd.slotIndex < sharedVoiceStates.size()) {
-            sharedVoiceStates[cmd.slotIndex].store(static_cast<uint8_t>(VoiceState::Stopping),
-                                                   std::memory_order_release);
+        if (hasClip || hasStream) {
+            mv.state = VoiceState::Playing;
+        } else {
+            mv.state = VoiceState::Idle;
+            mv.clip = nullptr;
+            mv.streamRingBuffer = nullptr;
+            if (cmd.slotIndex < sharedVoiceStates.size()) {
+                sharedVoiceStates[cmd.slotIndex].store(static_cast<uint8_t>(VoiceState::Retired),
+                                                       std::memory_order_release);
+            }
         }
         return;
     }
 
     if (mv.generation != cmd.generation || mv.state == VoiceState::Idle ||
-        mv.state == VoiceState::Stopping) {
+        mv.state == VoiceState::Stopping || mv.state == VoiceState::Retired) {
         return;
     }
 
@@ -95,6 +101,10 @@ void applyCommand(const AudioCommand& cmd, std::span<MixVoiceState> mixVoices,
         mv.state = VoiceState::Idle;
         mv.clip = nullptr;
         mv.streamRingBuffer = nullptr;
+        if (cmd.slotIndex < sharedVoiceStates.size()) {
+            sharedVoiceStates[cmd.slotIndex].store(static_cast<uint8_t>(VoiceState::Retired),
+                                                   std::memory_order_release);
+        }
         break;
     case AudioCommandType::PauseVoice:
         if (mv.state == VoiceState::Playing) {
@@ -246,10 +256,10 @@ void mixChunk(std::span<MixVoiceState> mixVoices, std::span<MixBusState> mixBuse
             }
             if (readCount == 0U && mv.streamRingBuffer->isEndOfStream() &&
                 mv.streamRingBuffer->availableToRead() == 0U) {
-                mv.state = VoiceState::Stopping;
+                mv.state = VoiceState::Idle;
                 mv.streamRingBuffer = nullptr;
                 if (vIdx < sharedVoiceStates.size()) {
-                    sharedVoiceStates[vIdx].store(static_cast<uint8_t>(VoiceState::Stopping),
+                    sharedVoiceStates[vIdx].store(static_cast<uint8_t>(VoiceState::Retired),
                                                   std::memory_order_release);
                 }
             }
@@ -273,10 +283,10 @@ void mixChunk(std::span<MixVoiceState> mixVoices, std::span<MixBusState> mixBuse
                 if (mv.loop) {
                     mv.cursorFrame = std::fmod(mv.cursorFrame, static_cast<double>(clipFrames));
                 } else {
-                    mv.state = VoiceState::Stopping;
+                    mv.state = VoiceState::Idle;
                     mv.clip = nullptr;
                     if (vIdx < sharedVoiceStates.size()) {
-                        sharedVoiceStates[vIdx].store(static_cast<uint8_t>(VoiceState::Stopping),
+                        sharedVoiceStates[vIdx].store(static_cast<uint8_t>(VoiceState::Retired),
                                                       std::memory_order_release);
                     }
                     break;

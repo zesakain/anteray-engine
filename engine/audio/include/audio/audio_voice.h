@@ -20,6 +20,7 @@ enum class VoiceState : uint8_t {
     Playing = 1,
     Paused = 2,
     Stopping = 3,
+    Retired = 4,
 };
 
 /// @enum PlaybackState

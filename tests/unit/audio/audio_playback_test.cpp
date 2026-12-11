@@ -235,6 +235,8 @@ void testAudioSourceLifecycleAndVoiceExhaustion() {
         TEST_CHECK(src1.play().hasValue());
         TEST_CHECK(!audio.isVoiceActive(firstVoice));
         TEST_CHECK(audio.getActiveVoiceCount() == 1U);
+        std::array<float, 8> sink{};
+        audio.renderMixForTesting(sink.data(), 4U, 2U);
 
         TEST_CHECK(src2.play().hasValue());
         TEST_CHECK(audio.getActiveVoiceCount() == 2U);
@@ -281,7 +283,7 @@ void testCommandQueueSaturationAndStress() {
         auto v = audio.playClip(clip.value(), 0.5F, 1.0F, false);
         TEST_CHECK(v.hasValue());
         TEST_CHECK(audio.stopVoice(v.value()).hasValue());
-        if ((i % 64) == 0) {
+        if ((i % 16) == 0) {
             audio.renderMixForTesting(scratch.data(), 32U, 2U);
             audio.update();
         }
