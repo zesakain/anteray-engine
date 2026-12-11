@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <cstring>
 #include <string>
 
@@ -306,7 +307,16 @@ Result<uint32_t> WavAudioDecoder::readFrames(float* outInterleavedFloat, uint32_
         const std::byte* src = scratchBytes_.data();
 
         if (formatTag_ == 3U && bitsPerSample_ == 32U) {
-            std::memcpy(dst, src, static_cast<size_t>(sampleCount) * sizeof(float));
+            for (uint32_t i = 0; i < sampleCount; ++i) {
+                const uint32_t rawBits = readLe32(src + (static_cast<size_t>(i) * 4U));
+                float s = 0.0F;
+                std::memcpy(&s, &rawBits, sizeof(float));
+                if (!std::isfinite(s) || std::fabs(s) < 1e-20F) {
+                    dst[i] = 0.0F;
+                } else {
+                    dst[i] = std::clamp(s, -1.0F, 1.0F);
+                }
+            }
         } else if (formatTag_ == 1U && bitsPerSample_ == 16U) {
             constexpr float kScale = 1.0F / 32768.0F;
             for (uint32_t i = 0; i < sampleCount; ++i) {

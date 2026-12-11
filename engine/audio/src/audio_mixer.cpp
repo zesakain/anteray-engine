@@ -11,6 +11,14 @@ namespace eng::audio {
 namespace {
 
 constexpr float kTwoPi = 6.28318530717958647692F;
+constexpr float kDenormalThreshold = 1e-20F;
+
+[[nodiscard]] float sanitizeFiniteSample(float x) noexcept {
+    if (!std::isfinite(x) || std::fabs(x) < kDenormalThreshold) {
+        return 0.0F;
+    }
+    return x;
+}
 
 void applyCommand(const AudioCommand& cmd, std::span<MixVoiceState> mixVoices,
                   std::span<MixBusState> mixBuses,
@@ -183,8 +191,10 @@ void processBusEffects(MixBusState& bus, uint32_t chunkFrames, uint32_t sampleRa
             const float alpha = dt / (rc + dt);
             for (uint32_t f = 0; f < chunkFrames; ++f) {
                 const size_t idx = static_cast<size_t>(f) * 2U;
-                slot.z1[0] += alpha * (bus.stereoBuffer[idx] - slot.z1[0]);
-                slot.z1[1] += alpha * (bus.stereoBuffer[idx + 1U] - slot.z1[1]);
+                const float xL = sanitizeFiniteSample(bus.stereoBuffer[idx]);
+                const float xR = sanitizeFiniteSample(bus.stereoBuffer[idx + 1U]);
+                slot.z1[0] = sanitizeFiniteSample(slot.z1[0] + alpha * (xL - slot.z1[0]));
+                slot.z1[1] = sanitizeFiniteSample(slot.z1[1] + alpha * (xR - slot.z1[1]));
                 bus.stereoBuffer[idx] = slot.z1[0];
                 bus.stereoBuffer[idx + 1U] = slot.z1[1];
             }
@@ -194,10 +204,10 @@ void processBusEffects(MixBusState& bus, uint32_t chunkFrames, uint32_t sampleRa
             const float alpha = rc / (rc + dt);
             for (uint32_t f = 0; f < chunkFrames; ++f) {
                 const size_t idx = static_cast<size_t>(f) * 2U;
-                const float xL = bus.stereoBuffer[idx];
-                const float xR = bus.stereoBuffer[idx + 1U];
-                const float yL = alpha * (slot.z1[0] + xL - slot.x1[0]);
-                const float yR = alpha * (slot.z1[1] + xR - slot.x1[1]);
+                const float xL = sanitizeFiniteSample(bus.stereoBuffer[idx]);
+                const float xR = sanitizeFiniteSample(bus.stereoBuffer[idx + 1U]);
+                const float yL = sanitizeFiniteSample(alpha * (slot.z1[0] + xL - slot.x1[0]));
+                const float yR = sanitizeFiniteSample(alpha * (slot.z1[1] + xR - slot.x1[1]));
                 slot.x1[0] = xL;
                 slot.x1[1] = xR;
                 slot.z1[0] = yL;
@@ -348,8 +358,10 @@ void mixChunk(std::span<MixVoiceState> mixVoices, std::span<MixBusState> mixBuse
 
     for (uint32_t f = 0; f < chunkFrames; ++f) {
         const size_t srcIdx = static_cast<size_t>(f) * 2U;
-        const float outL = std::clamp(master.stereoBuffer[srcIdx] * mGain, -1.0F, 1.0F);
-        const float outR = std::clamp(master.stereoBuffer[srcIdx + 1U] * mGain, -1.0F, 1.0F);
+        const float rawL = master.stereoBuffer[srcIdx] * mGain;
+        const float rawR = master.stereoBuffer[srcIdx + 1U] * mGain;
+        const float outL = std::isfinite(rawL) ? std::clamp(rawL, -1.0F, 1.0F) : 0.0F;
+        const float outR = std::isfinite(rawR) ? std::clamp(rawR, -1.0F, 1.0F) : 0.0F;
         const size_t dstBase = static_cast<size_t>(f) * static_cast<size_t>(outChannels);
         if (outChannels == 1U) {
             outSamples[dstBase] = std::clamp(0.5F * (outL + outR), -1.0F, 1.0F);

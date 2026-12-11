@@ -3,6 +3,9 @@
 
 #include "audio/audio_clip.h"
 
+#include <algorithm>
+#include <cmath>
+
 namespace eng::audio {
 
 Result<AudioClip> AudioClip::createFromPcm(const AudioClipDesc& desc) {
@@ -40,7 +43,11 @@ Result<AudioClip> AudioClip::createFromPcm(const AudioClipDesc& desc) {
                          .message = "AudioClipDesc::floatSamples size does not match frameCount * "
                                     "channels"};
         }
-        clip.samples_.assign(desc.floatSamples.begin(), desc.floatSamples.end());
+        clip.samples_.resize(expectedSamples);
+        for (size_t i = 0; i < expectedSamples; ++i) {
+            const float s = desc.floatSamples[i];
+            clip.samples_[i] = std::isfinite(s) ? std::clamp(s, -4.0F, 4.0F) : 0.0F;
+        }
     } else if (desc.format == AudioSampleFormat::Int16) {
         if (desc.int16Samples.size() != expectedSamples) {
             return Error{.code = ErrorCode::InvalidArgument,
