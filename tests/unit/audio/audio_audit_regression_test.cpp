@@ -235,6 +235,124 @@ void testC1SafeVoiceReclamationAndQueueSaturation(const std::filesystem::path& t
     std::cout << "[PASS] testC1SafeVoiceReclamationAndQueueSaturation\n";
 }
 
+// N-1: Natural completion racing stop/pause/resume, slot reuse, and old-generation isolation
+void testN1VoiceLifecycleRaceAndReclamation() {
+    eng::JobSystemConfig jcfg{.workerCount = 2U, .maxJobs = 32U, .maxDependencies = 32U};
+    std::vector<std::byte> backing(eng::JobSystem::requiredBytes(jcfg));
+    eng::JobSystem jobSys(backing, jcfg);
+
+    auto mockBackend = std::make_unique<MockControllableBackend>();
+    MockControllableBackend* mockPtr = mockBackend.get();
+
+    eng::audio::AudioSystem audio;
+    TEST_CHECK(audio.initializeWithBackend(std::move(mockBackend), makeNullConfig(4U)).hasValue());
+
+    // Short 4-frame clip (~0.08 ms) so it completes naturally within 1 callback pump
+    std::vector<float> shortPcm(4U * 2U, 0.5F);
+    auto shortClip = audio.createClip({
+        .format = eng::audio::AudioSampleFormat::Float32,
+        .sampleRateHz = 48000U,
+        .channels = 2U,
+        .frameCount = 4U,
+        .floatSamples = shortPcm,
+    });
+    TEST_CHECK(shortClip.hasValue());
+
+    // 1. Concurrent natural completion vs stopVoice / pauseVoice / resumeVoice (TSan stress)
+    struct PumpCtx {
+        MockControllableBackend* backend{nullptr};
+        std::atomic<bool> stop{false};
+    } pumpCtx{mockPtr, false};
+
+    auto pumpJob = jobSys.submit(
+        [](void* p) noexcept {
+            auto* ctx = static_cast<PumpCtx*>(p);
+            std::array<float, 32U * 2U> buf{};
+            while (!ctx->stop.load(std::memory_order_acquire)) {
+                ctx->backend->pumpCallback(buf.data(), 32U, 2U);
+            }
+        },
+        &pumpCtx);
+    TEST_CHECK(pumpJob.hasValue());
+
+    for (int i = 0; i < 300; ++i) {
+        auto v = audio.playClip(shortClip.value(), 1.0F, 1.0F, false);
+        if (v.hasValue()) {
+            const int mode = i % 3;
+            if (mode == 0) {
+                (void)audio.stopVoice(v.value());
+                // Duplicate stop must be harmless
+                (void)audio.stopVoice(v.value());
+            } else if (mode == 1) {
+                (void)audio.pauseVoice(v.value());
+                (void)audio.resumeVoice(v.value());
+            } else {
+                (void)audio.pauseVoice(v.value());
+                (void)audio.stopVoice(v.value());
+            }
+        }
+        audio.update();
+    }
+
+    pumpCtx.stop.store(true, std::memory_order_release);
+    TEST_CHECK(jobSys.wait(pumpJob.value()).hasValue());
+    TEST_CHECK(jobSys.reclaim(pumpJob.value()).hasValue());
+
+    // Pump one final callback + update() -> ALL voices must reclaim cleanly without shutdown()
+    std::array<float, 64U> sink{};
+    mockPtr->pumpCallback(sink.data(), 32U, 2U);
+    audio.update();
+    TEST_CHECK(audio.getActiveVoiceCount() == 0U);
+
+    // Verify clip refcount dropped to 0 (destroyClip immediately invalidates it)
+    audio.destroyClip(shortClip.value());
+    TEST_CHECK(!audio.getClipInfo(shortClip.value()).valid);
+
+    // 2. Deterministic slot reuse & old-generation command isolation
+    std::vector<float> longPcm(4096U * 2U, 0.4F);
+    auto clip1 = audio.createClip({
+        .format = eng::audio::AudioSampleFormat::Float32,
+        .sampleRateHz = 48000U,
+        .channels = 2U,
+        .frameCount = 4096U,
+        .floatSamples = longPcm,
+    });
+    auto clip2 = audio.createClip({
+        .format = eng::audio::AudioSampleFormat::Float32,
+        .sampleRateHz = 48000U,
+        .channels = 2U,
+        .frameCount = 4096U,
+        .floatSamples = longPcm,
+    });
+    TEST_CHECK(clip1.hasValue() && clip2.hasValue());
+
+    auto vOld = audio.playClip(clip1.value(), 1.0F, 1.0F, false);
+    TEST_CHECK(vOld.hasValue());
+    TEST_CHECK(audio.stopVoice(vOld.value()).hasValue());
+    mockPtr->pumpCallback(sink.data(), 32U, 2U);
+    audio.update();
+    TEST_CHECK(audio.getActiveVoiceCount() == 0U);
+
+    // Reuse slot 0 with a new looping voice at generation + 1
+    auto vNew = audio.playClip(clip2.value(), 1.0F, 1.0F, true);
+    TEST_CHECK(vNew.hasValue());
+    TEST_CHECK(vNew.value().index == vOld.value().index);
+    TEST_CHECK(vNew.value().generation != vOld.value().generation);
+
+    // Old-generation commands must fail and NOT affect vNew
+    TEST_CHECK(!audio.stopVoice(vOld.value()).hasValue());
+    TEST_CHECK(!audio.pauseVoice(vOld.value()).hasValue());
+    TEST_CHECK(!audio.resumeVoice(vOld.value()).hasValue());
+    TEST_CHECK(!audio.setVoiceVolume(vOld.value(), 0.0F).hasValue());
+    TEST_CHECK(audio.isVoiceActive(vNew.value()));
+
+    mockPtr->pumpCallback(sink.data(), 32U, 2U);
+    TEST_CHECK(std::fabs(sink[0] - 0.4F) < 1e-3F);
+
+    audio.shutdown();
+    std::cout << "[PASS] testN1VoiceLifecycleRaceAndReclamation\n";
+}
+
 // C-2 & H-3: Concurrent SPSC-safe seek, rapid seeks, JobSystem rebinding/unbinding
 void testC2AndH3ConcurrentSeekAndJobSystemRebind(const std::filesystem::path& tempDir) {
     std::vector<float> samples(8192U * 2U);
@@ -446,6 +564,7 @@ int main() {
     std::filesystem::create_directories(tempDir);
 
     testC1SafeVoiceReclamationAndQueueSaturation(tempDir);
+    testN1VoiceLifecycleRaceAndReclamation();
     testC2AndH3ConcurrentSeekAndJobSystemRebind(tempDir);
     testH1Float32AndDspSanitization();
     testH2AndH4StreamingResamplingAndRateChange(tempDir);
