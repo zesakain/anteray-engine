@@ -320,6 +320,10 @@ add_executable(audio_spatial_test unit/audio/audio_spatial_test.cpp)
 target_link_libraries(audio_spatial_test PRIVATE anteray::engine_audio)
 add_test(NAME audio_spatial_test COMMAND audio_spatial_test)
 
+add_executable(audio_mixer_test unit/audio/audio_mixer_test.cpp)
+target_link_libraries(audio_mixer_test PRIVATE anteray::engine_audio)
+add_test(NAME audio_mixer_test COMMAND audio_mixer_test)
+
 # Script Unit Tests
 add_executable(script_test unit/script/script_test.cpp)
 target_link_libraries(script_test PRIVATE anteray::engine_script anteray::engine_world)
