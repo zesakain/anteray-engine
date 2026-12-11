@@ -15,6 +15,17 @@ using AudioVoiceHandle = GenerationalHandle;
 
 /// @enum VoiceState
 /// @brief Internal lifecycle state of a pre-allocated voice slot.
+///
+/// State-machine transitions and thread ownership:
+/// - `Idle -> Playing`: control thread (`playClip` / `playStream`), after incrementing refcount.
+/// - `Playing -> Paused`: control thread (`pauseVoice`) via CAS (`Playing` expected).
+/// - `Paused -> Playing`: control thread (`resumeVoice`) via CAS (`Paused` expected).
+/// - `Playing/Paused -> Stopping`: control thread (`stopVoice`) via CAS; never overwrites
+/// `Retired`.
+/// - `Playing/Stopping -> Retired`: audio callback thread on natural completion or `StopVoice`
+///   after clearing `MixVoiceState` clip/stream pointers.
+/// - `Retired -> Idle`: control thread (`reclaimCompletedAndRetired`), decrementing refcounts
+///   exactly once and incrementing slot generation.
 enum class VoiceState : uint8_t {
     Idle = 0,
     Playing = 1,

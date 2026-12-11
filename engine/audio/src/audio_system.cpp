@@ -901,8 +901,16 @@ Result<void> AudioSystem::pauseVoice(AudioVoiceHandle voice) {
         return Error{.code = ErrorCode::HandleResolutionFailed,
                      .message = "Invalid or stale AudioVoiceHandle"};
     }
-    impl_->sharedVoiceStates[idx].store(static_cast<uint8_t>(VoiceState::Paused),
-                                        std::memory_order_release);
+    uint8_t expected = static_cast<uint8_t>(VoiceState::Playing);
+    if (!impl_->sharedVoiceStates[idx].compare_exchange_strong(
+            expected, static_cast<uint8_t>(VoiceState::Paused), std::memory_order_acq_rel,
+            std::memory_order_acquire)) {
+        if (expected == static_cast<uint8_t>(VoiceState::Paused)) {
+            return Result<void>::success();
+        }
+        return Error{.code = ErrorCode::HandleResolutionFailed,
+                     .message = "AudioVoiceHandle retired or stopping before pause"};
+    }
     if (!impl_->commandQueue.tryPush(AudioCommand{
             .type = AudioCommandType::PauseVoice,
             .slotIndex = idx,
@@ -923,8 +931,16 @@ Result<void> AudioSystem::resumeVoice(AudioVoiceHandle voice) {
         return Error{.code = ErrorCode::HandleResolutionFailed,
                      .message = "Invalid or stale AudioVoiceHandle"};
     }
-    impl_->sharedVoiceStates[idx].store(static_cast<uint8_t>(VoiceState::Playing),
-                                        std::memory_order_release);
+    uint8_t expected = static_cast<uint8_t>(VoiceState::Paused);
+    if (!impl_->sharedVoiceStates[idx].compare_exchange_strong(
+            expected, static_cast<uint8_t>(VoiceState::Playing), std::memory_order_acq_rel,
+            std::memory_order_acquire)) {
+        if (expected == static_cast<uint8_t>(VoiceState::Playing)) {
+            return Result<void>::success();
+        }
+        return Error{.code = ErrorCode::HandleResolutionFailed,
+                     .message = "AudioVoiceHandle retired or stopping before resume"};
+    }
     if (!impl_->commandQueue.tryPush(AudioCommand{
             .type = AudioCommandType::ResumeVoice,
             .slotIndex = idx,
@@ -945,17 +961,27 @@ Result<void> AudioSystem::stopVoice(AudioVoiceHandle voice) {
         return Error{.code = ErrorCode::HandleResolutionFailed,
                      .message = "Invalid or stale AudioVoiceHandle"};
     }
-    impl_->sharedVoiceStates[idx].store(static_cast<uint8_t>(VoiceState::Stopping),
-                                        std::memory_order_release);
-    const bool pushed = impl_->commandQueue.tryPush(AudioCommand{
-        .type = AudioCommandType::StopVoice,
-        .slotIndex = idx,
-        .generation = voice.generation,
-    });
-    impl_->voiceMeta[idx].needsStopRetry = !pushed;
-    if (!pushed) {
-        return Error{.code = ErrorCode::OutOfMemory, .message = "Audio command queue overflow"};
+    uint8_t curr = impl_->sharedVoiceStates[idx].load(std::memory_order_acquire);
+    while (curr == static_cast<uint8_t>(VoiceState::Playing) ||
+           curr == static_cast<uint8_t>(VoiceState::Paused)) {
+        if (impl_->sharedVoiceStates[idx].compare_exchange_weak(
+                curr, static_cast<uint8_t>(VoiceState::Stopping), std::memory_order_acq_rel,
+                std::memory_order_acquire)) {
+            const bool pushed = impl_->commandQueue.tryPush(AudioCommand{
+                .type = AudioCommandType::StopVoice,
+                .slotIndex = idx,
+                .generation = voice.generation,
+            });
+            impl_->voiceMeta[idx].needsStopRetry = !pushed;
+            if (!pushed) {
+                return Error{.code = ErrorCode::OutOfMemory,
+                             .message = "Audio command queue overflow"};
+            }
+            return Result<void>::success();
+        }
     }
+    // Voice concurrently transitioned to Retired (or Stopping) on the audio/control thread;
+    // preserve Retired so reclaimCompletedAndRetired() releases it cleanly without overwriting.
     return Result<void>::success();
 }
 
