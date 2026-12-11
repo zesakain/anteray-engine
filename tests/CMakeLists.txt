@@ -366,6 +366,10 @@ if(ANTERAY_BUILD_EDITOR)
     target_link_libraries(script_editor_test PRIVATE anteray::editor_lib anteray::engine_framework anteray::engine_world anteray::engine_rhi)
     add_test(NAME script_editor_test COMMAND script_editor_test)
 
+    add_executable(audio_editor_test unit/editor/audio_editor_test.cpp)
+    target_link_libraries(audio_editor_test PRIVATE anteray::editor_lib anteray::engine_audio anteray::engine_framework anteray::engine_world anteray::engine_rhi)
+    add_test(NAME audio_editor_test COMMAND audio_editor_test)
+
     add_executable(editor_preferences_test unit/editor/editor_preferences_test.cpp)
     target_link_libraries(editor_preferences_test PRIVATE anteray::editor_lib anteray::engine_framework anteray::engine_world anteray::engine_rhi)
     add_test(NAME editor_preferences_test COMMAND editor_preferences_test)
