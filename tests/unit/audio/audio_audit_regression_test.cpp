@@ -355,6 +355,27 @@ void testN1VoiceLifecycleRaceAndReclamation() {
     mockPtr->pumpCallback(sink.data(), 32U, 2U);
     TEST_CHECK(std::fabs(sink[0] - 0.4F) < 1e-3F);
 
+    // 3. Deterministic "retirement before command consumption" test:
+    //    Voice naturally completes (Retired published) before update() reclaims it;
+    //    subsequent pause/resume must fail and stop must preserve Retired.
+    auto retClip = audio.createClip({
+        .format = eng::audio::AudioSampleFormat::Float32,
+        .sampleRateHz = 48000U,
+        .channels = 2U,
+        .frameCount = 4U,
+        .floatSamples = shortPcm,
+    });
+    TEST_CHECK(retClip.hasValue());
+    auto vRet = audio.playClip(retClip.value(), 1.0F, 1.0F, false);
+    TEST_CHECK(vRet.hasValue());
+    mockPtr->pumpCallback(sink.data(), 32U, 2U); // naturally completes -> Retired
+    TEST_CHECK(!audio.pauseVoice(vRet.value()).hasValue());
+    TEST_CHECK(!audio.resumeVoice(vRet.value()).hasValue());
+    TEST_CHECK(!audio.stopVoice(vRet.value()).hasValue());
+    audio.update(); // reclaims Retired -> Idle
+    TEST_CHECK(!audio.isVoiceActive(vRet.value()));
+    TEST_CHECK(audio.getActiveVoiceCount() == 1U); // only vNew remains active
+
     audio.shutdown();
     std::cout << "[PASS] testN1VoiceLifecycleRaceAndReclamation\n";
 }
@@ -620,6 +641,9 @@ void testN3StreamingResamplingWaveforms(const std::filesystem::path& tempDir) {
             TEST_CHECK(std::isfinite(mix[f * 2U]));
             TEST_CHECK(mix[f * 2U] >= 0.0F && mix[f * 2U] <= 255.0F * kSlope + 1e-4F);
         }
+        // Frame 200 * 1.3 = 260 > 256 -> must have wrapped back near 0 and resumed ascending
+        TEST_CHECK(mix[200U * 2U] < 0.01F);
+        TEST_CHECK(mix[220U * 2U] > mix[200U * 2U]);
         TEST_CHECK(audio.isVoiceActive(v.value()));
 
         audio.destroyStream(sLoop.value());
@@ -692,6 +716,24 @@ void testN3StreamingResamplingWaveforms(const std::filesystem::path& tempDir) {
         TEST_CHECK(std::fabs((mix[20U * 2U] - mix[19U * 2U]) - (1.25F * kSlope)) < 1e-5F);
 
         audio.destroyStream(sSeek.value());
+        audio.renderMixForTesting(mix.data(), 16U, 2U);
+        audio.update();
+    }
+
+    // H. Chunk-boundary continuity across kMaxMixChunkFrames (512) at 44.1 kHz -> 48 kHz
+    {
+        auto sChunk = audio.createStream({.filePath = path44, .bufferFrames = 4096U});
+        TEST_CHECK(sChunk.hasValue());
+        auto v = audio.playStream(sChunk.value(), 1.0F);
+        TEST_CHECK(v.hasValue());
+
+        std::vector<float> mix(600U * 2U, 0.0F);
+        audio.renderMixForTesting(mix.data(), 600U, 2U);
+        const float expectedDelta = static_cast<float>(44100.0 / 48000.0) * kSlope;
+        const float boundaryDelta = mix[512U * 2U] - mix[511U * 2U];
+        TEST_CHECK(std::fabs(boundaryDelta - expectedDelta) < 1e-5F);
+
+        audio.destroyStream(sChunk.value());
         audio.renderMixForTesting(mix.data(), 16U, 2U);
         audio.update();
     }
