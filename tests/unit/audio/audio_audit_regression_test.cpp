@@ -23,6 +23,12 @@
 #include <limits>
 #include <vector>
 
+#if defined(__linux__) && !defined(NDEBUG) && !defined(__SANITIZE_THREAD__)
+#include <csignal>
+#include <sys/wait.h>
+#include <unistd.h>
+#endif
+
 #define TEST_CHECK(cond)                                                                           \
     do {                                                                                           \
         if (!(cond)) {                                                                             \
@@ -557,6 +563,101 @@ void testM1AndM2DirtyBusSyncAndHashCollision(const std::filesystem::path& tempDi
     std::cout << "[PASS] testM1AndM2DirtyBusSyncAndHashCollision\n";
 }
 
+// N-2: Owner-thread SPSC enforcement + concurrent atomic telemetry reads
+void testN2OwnerThreadAffinity(const std::filesystem::path& tempDir) {
+    eng::audio::AudioSystem audio;
+    TEST_CHECK(audio.initialize(makeNullConfig(8U)).hasValue());
+
+    const auto wavPath = (tempDir / "n2_stream.wav").string();
+    writeFileBytes(wavPath, buildFloatWav(48000U, 2U, std::vector<float>(2048U * 2U, 0.25F)));
+
+    auto bus = audio.createBus("N2Bus", audio.getMasterBus());
+    TEST_CHECK(bus.hasValue());
+    TEST_CHECK(audio.setBusParent(bus.value(), audio.getMasterBus()).hasValue());
+    auto fxSlot = audio.addBusEffect(
+        bus.value(), {.type = eng::audio::AudioEffectType::Gain, .enabled = true, .gain = 0.8F});
+    TEST_CHECK(fxSlot.hasValue());
+    TEST_CHECK(audio
+                   .setBusEffectParams(
+                       bus.value(), fxSlot.value(),
+                       {.type = eng::audio::AudioEffectType::Gain, .enabled = true, .gain = 0.9F})
+                   .hasValue());
+
+    auto stream = audio.createStream({.filePath = wavPath, .bufferFrames = 1024U});
+    TEST_CHECK(stream.hasValue());
+    auto voice = audio.playStream(stream.value(), 1.0F, bus.value());
+    TEST_CHECK(voice.hasValue());
+    TEST_CHECK(audio.setVoiceVolume(voice.value(), 0.7F).hasValue());
+    TEST_CHECK(audio.setVoicePitch(voice.value(), 1.1F).hasValue());
+    TEST_CHECK(audio.setVoiceLooping(voice.value(), false).hasValue());
+    TEST_CHECK(audio.setVoiceSpatialParams(voice.value(), 0.8F, 0.8F, 1.0F).hasValue());
+    TEST_CHECK(audio.setVoiceBus(voice.value(), audio.getMasterBus()).hasValue());
+    TEST_CHECK(audio.seekStream(stream.value(), 64U).hasValue());
+
+    // Atomic telemetry getters must be safe from another thread
+    {
+        eng::JobSystemConfig jcfg{.workerCount = 1U, .maxJobs = 32U, .maxDependencies = 32U};
+        std::vector<std::byte> backing(eng::JobSystem::requiredBytes(jcfg));
+        eng::JobSystem jobSys(backing, jcfg);
+        auto telJob = jobSys.submit(
+            [](void* p) noexcept {
+                const auto* a = static_cast<const eng::audio::AudioSystem*>(p);
+                (void)a->getActiveVoiceCount();
+                (void)a->getCallbackCount();
+                (void)a->getDroppedCommandCount();
+            },
+            &audio);
+        TEST_CHECK(telJob.hasValue());
+        TEST_CHECK(jobSys.wait(telJob.value()).hasValue());
+        TEST_CHECK(jobSys.reclaim(telJob.value()).hasValue());
+    }
+
+    TEST_CHECK(audio.removeBusEffect(bus.value(), fxSlot.value()).hasValue());
+    TEST_CHECK(audio.destroyBus(bus.value()).hasValue());
+    audio.destroyStream(stream.value());
+    audio.shutdown();
+
+#if defined(__linux__) && !defined(NDEBUG) && !defined(__SANITIZE_THREAD__)
+    // Verify in a forked child that calling an SPSC control method from a non-owner thread
+    // triggers ENG_ASSERT (SIGABRT).
+    const pid_t pid = ::fork();
+    if (pid == 0) {
+        (void)std::freopen("/dev/null", "w", stderr);
+        eng::audio::AudioSystem childAudio;
+        if (!childAudio.initialize(makeNullConfig(4U)).hasValue()) {
+            _exit(2);
+        }
+        eng::JobSystemConfig cjcfg{.workerCount = 1U, .maxJobs = 32U, .maxDependencies = 32U};
+        std::vector<std::byte> cbacking(eng::JobSystem::requiredBytes(cjcfg));
+        eng::JobSystem cjob(cbacking, cjcfg);
+        struct OffThreadCtx {
+            eng::audio::AudioSystem* audio{nullptr};
+            std::atomic<bool> done{false};
+        } offCtx{&childAudio, false};
+        auto badJob = cjob.submit(
+            [](void* p) noexcept {
+                auto* ctx = static_cast<OffThreadCtx*>(p);
+                (void)ctx->audio->createBus("IllegalOffThread");
+                ctx->done.store(true, std::memory_order_release);
+            },
+            &offCtx);
+        if (badJob.hasValue()) {
+            while (!offCtx.done.load(std::memory_order_acquire)) {
+                // Spin without calling cjob.wait() so the main thread cannot work-steal badJob.
+            }
+        }
+        _exit(3);
+    }
+    if (pid > 0) {
+        int status = 0;
+        TEST_CHECK(::waitpid(pid, &status, 0) == pid);
+        TEST_CHECK(WIFSIGNALED(status) && WTERMSIG(status) == SIGABRT);
+    }
+#endif
+
+    std::cout << "[PASS] testN2OwnerThreadAffinity\n";
+}
+
 } // namespace
 
 int main() {
@@ -569,6 +670,7 @@ int main() {
     testH1Float32AndDspSanitization();
     testH2AndH4StreamingResamplingAndRateChange(tempDir);
     testM1AndM2DirtyBusSyncAndHashCollision(tempDir);
+    testN2OwnerThreadAffinity(tempDir);
 
     std::error_code ec;
     std::filesystem::remove_all(tempDir, ec);
