@@ -2,10 +2,12 @@
 /// @brief Bounded, lock-free Single-Producer Single-Consumer (SPSC) audio command ring buffer.
 ///
 /// Purpose:
-/// Transfers playback control commands from the main simulation thread (single producer) to the
-/// real-time audio callback thread (single consumer) without mutexes or heap allocations.
+/// Transfers playback and mixer control commands from the main simulation thread (single producer)
+/// to the real-time audio callback thread (single consumer) without mutexes or heap allocations.
 
 #pragma once
+
+#include "audio/audio_effect.h"
 
 #include <array>
 #include <atomic>
@@ -28,6 +30,9 @@ enum class AudioCommandType : uint8_t {
     SetVoiceLooping = 6,
     SetMasterVolume = 7,
     SetVoiceSpatial = 8,
+    SetVoiceBus = 9,
+    ConfigureBus = 10,
+    SetBusEffect = 11,
 };
 
 /// @struct AudioCommand
@@ -40,7 +45,11 @@ struct AudioCommand {
     float floatArg{1.0F};
     float floatArg2{1.0F};
     float floatArg3{1.0F};
+    uint32_t u32Arg{0};
+    uint32_t u32Arg2{0};
     bool boolArg{false};
+    bool boolArg2{false};
+    AudioEffectType effectType{AudioEffectType::None};
 };
 
 /// @class AudioCommandQueue

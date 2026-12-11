@@ -78,6 +78,9 @@ void applyCommand(const AudioCommand& cmd, std::span<MixVoiceState> mixVoices,
         break;
     case AudioCommandType::StartVoice:
     case AudioCommandType::SetMasterVolume:
+    case AudioCommandType::SetVoiceBus:
+    case AudioCommandType::ConfigureBus:
+    case AudioCommandType::SetBusEffect:
         break;
     }
 }
