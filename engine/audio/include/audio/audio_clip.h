@@ -70,6 +70,10 @@ public:
 
     /// Validates `desc` and constructs an `AudioClip` normalized to Float32 interleaved samples.
     ///
+    /// Cost / Thread-safety:
+    /// - Cold / control-thread operation (allocates `std::vector<float>`). Forbidden in the
+    ///   real-time audio callback or hot frame loops.
+    ///
     /// Errors:
     /// - `ErrorCode::InvalidArgument` if format, sample rate, channels, frameCount, or sample
     ///   buffer size is invalid or empty.

@@ -6,6 +6,7 @@
 #include "audio_command_queue.h"
 #include "audio_mixer.h"
 #include "audio_ring_buffer.h"
+#include "core/assert.h"
 #include "core/job_system.h"
 #include "core/log.h"
 #include "core/slot_map.h"
@@ -15,6 +16,8 @@
 #include <atomic>
 #include <cstddef>
 #include <cstring>
+#include <string>
+#include <thread>
 #include <vector>
 
 namespace eng::audio {
@@ -83,6 +86,7 @@ struct AudioClipSlot {
 
 struct CachedClipRef {
     uint64_t pathHash{0};
+    std::string filePath{};
     AudioClipHandle handle{};
 };
 
@@ -187,6 +191,11 @@ struct BusSlotMeta {
     bool muted{false};
     bool solo{false};
     bool active{true};
+    bool hasSyncedOnce{false};
+    uint32_t syncedParentIndex{0};
+    uint32_t syncedDepth{0};
+    float syncedGain{1.0F};
+    bool syncedAudible{false};
     std::array<char, 64> name{};
     std::array<AudioEffectParams, kMaxEffectsPerBus> effects{};
 };
@@ -212,7 +221,10 @@ struct AudioSystem::Impl {
     std::vector<MixBusState> mixBuses{};
 
     std::array<std::unique_ptr<AudioStreamSlot>, kMaxAudioStreams> streams{};
+    std::array<uint32_t, kMaxAudioStreams> streamGenerations{};
     JobSystem* jobSystem{nullptr};
+    uint64_t (*clipHashOverrideFn)(std::string_view) noexcept {nullptr};
+    std::thread::id ownerThreadId{};
 
     AudioCommandQueue<512> commandQueue{};
 
@@ -277,6 +289,15 @@ struct AudioSystem::Impl {
         mixBuses = std::vector<MixBusState>(kMaxAudioBuses);
         mixBuses[0].audible = true;
         mixBuses[0].gain = 1.0F;
+        busMeta[0].hasSyncedOnce = true;
+        busMeta[0].syncedParentIndex = 0U;
+        busMeta[0].syncedDepth = 0U;
+        busMeta[0].syncedGain = 1.0F;
+        busMeta[0].syncedAudible = true;
+
+        streamGenerations.fill(1U);
+        ownerThreadId = std::this_thread::get_id();
+        clipHashOverrideFn = nullptr;
 
         commandQueue.reset();
 
@@ -419,7 +440,17 @@ struct AudioSystem::Impl {
         return false;
     }
 
-    void syncBusesToAudioThread() noexcept {
+    void assertOwnerThread() const noexcept {
+        ENG_ASSERT(std::this_thread::get_id() == ownerThreadId,
+                   "AudioSystem SPSC control methods must be called from the owning simulation "
+                   "thread");
+    }
+
+    [[nodiscard]] uint64_t hashClipPath(std::string_view sv) const noexcept {
+        return (clipHashOverrideFn != nullptr) ? clipHashOverrideFn(sv) : fnv1a64(sv);
+    }
+
+    bool syncBusesToAudioThread() noexcept {
         bool anySolo = false;
         for (uint32_t i = 1U; i < kMaxAudioBuses; ++i) {
             if (busMeta[i].allocated && busMeta[i].solo) {
@@ -428,8 +459,9 @@ struct AudioSystem::Impl {
             }
         }
 
+        bool allSynced = true;
         for (uint32_t i = 0U; i < kMaxAudioBuses; ++i) {
-            const BusSlotMeta& b = busMeta[i];
+            BusSlotMeta& b = busMeta[i];
             bool audible = false;
             if (b.allocated && b.active && !b.muted) {
                 if (i == 0U) {
@@ -439,16 +471,29 @@ struct AudioSystem::Impl {
                 }
             }
             const uint32_t depth = computeBusDepth(i);
-            (void)commandQueue.tryPush(AudioCommand{
-                .type = AudioCommandType::ConfigureBus,
-                .slotIndex = i,
-                .generation = b.generation,
-                .floatArg = b.gain,
-                .u32Arg = b.parentIndex,
-                .u32Arg2 = depth,
-                .boolArg = audible,
-            });
+            if (b.hasSyncedOnce && b.syncedParentIndex == b.parentIndex && b.syncedDepth == depth &&
+                b.syncedGain == b.gain && b.syncedAudible == audible) {
+                continue;
+            }
+            if (!commandQueue.tryPush(AudioCommand{
+                    .type = AudioCommandType::ConfigureBus,
+                    .slotIndex = i,
+                    .generation = b.generation,
+                    .floatArg = b.gain,
+                    .u32Arg = b.parentIndex,
+                    .u32Arg2 = depth,
+                    .boolArg = audible,
+                })) {
+                allSynced = false;
+                continue;
+            }
+            b.hasSyncedOnce = true;
+            b.syncedParentIndex = b.parentIndex;
+            b.syncedDepth = depth;
+            b.syncedGain = b.gain;
+            b.syncedAudible = audible;
         }
+        return allSynced;
     }
 
     void releaseVoiceSlot(uint32_t idx) noexcept {
@@ -501,14 +546,10 @@ struct AudioSystem::Impl {
             if (s->pendingDestroy) {
                 if (!s->jobInFlight.load(std::memory_order_acquire) &&
                     s->activeVoiceRefCount.load(std::memory_order_acquire) == 0U) {
-                    const uint32_t nextGen = (s->generation + 1U == 0U) ? 1U : (s->generation + 1U);
                     if (s->decoder != nullptr) {
                         s->decoder->close();
                     }
                     streams[i].reset();
-                    // Preserve generation slot progression across reuse via static/array counter?
-                    // Allocate a retired placeholder or store nextGen if needed; simple reuse:
-                    (void)nextGen;
                 }
                 continue;
             }
@@ -683,7 +724,9 @@ void AudioSystem::update() noexcept {
         }
     }
     if (impl_ != nullptr) {
+        impl_->assertOwnerThread();
         impl_->reclaimCompletedAndRetired();
+        (void)impl_->syncBusesToAudioThread();
         impl_->updateStreams();
     }
 }
@@ -797,6 +840,7 @@ Result<AudioVoiceHandle> AudioSystem::playClip(AudioClipHandle clip, float volum
         return Error{.code = ErrorCode::InvalidState,
                      .message = "Cannot play clip when AudioSystem is not initialized"};
     }
+    impl_->assertOwnerThread();
     AudioClipSlot* clipSlot = impl_->clips->get(clip);
     if (clipSlot == nullptr || clipSlot->pendingDestroy || !clipSlot->clip.isValid()) {
         return Error{.code = ErrorCode::InvalidArgument,
@@ -851,6 +895,7 @@ Result<void> AudioSystem::pauseVoice(AudioVoiceHandle voice) {
     if (!isInitialized() || impl_ == nullptr) {
         return Error{.code = ErrorCode::InvalidState, .message = "AudioSystem is not initialized"};
     }
+    impl_->assertOwnerThread();
     uint32_t idx = 0;
     if (!impl_->resolveVoice(voice, idx)) {
         return Error{.code = ErrorCode::HandleResolutionFailed,
@@ -872,6 +917,7 @@ Result<void> AudioSystem::resumeVoice(AudioVoiceHandle voice) {
     if (!isInitialized() || impl_ == nullptr) {
         return Error{.code = ErrorCode::InvalidState, .message = "AudioSystem is not initialized"};
     }
+    impl_->assertOwnerThread();
     uint32_t idx = 0;
     if (!impl_->resolveVoice(voice, idx)) {
         return Error{.code = ErrorCode::HandleResolutionFailed,
@@ -893,6 +939,7 @@ Result<void> AudioSystem::stopVoice(AudioVoiceHandle voice) {
     if (!isInitialized() || impl_ == nullptr) {
         return Error{.code = ErrorCode::InvalidState, .message = "AudioSystem is not initialized"};
     }
+    impl_->assertOwnerThread();
     uint32_t idx = 0;
     if (!impl_->resolveVoice(voice, idx)) {
         return Error{.code = ErrorCode::HandleResolutionFailed,
@@ -996,6 +1043,7 @@ uint32_t AudioSystem::getActiveVoiceCount() const noexcept {
 
 void AudioSystem::setMasterVolume(float volume) noexcept {
     if (impl_ != nullptr) {
+        impl_->assertOwnerThread();
         const float clamped = std::clamp(volume, 0.0F, 4.0F);
         impl_->mainThreadMasterVolume = clamped;
         impl_->busMeta[0].gain = clamped;
@@ -1019,6 +1067,13 @@ void AudioSystem::renderMixForTesting(float* outSamples, uint32_t frameCount,
         return;
     }
     Impl::renderCallback(impl_.get(), outSamples, frameCount, channels);
+}
+
+void AudioSystem::setClipPathHashOverrideForTesting(
+    uint64_t (*hashFn)(std::string_view) noexcept) noexcept {
+    if (impl_ != nullptr) {
+        impl_->clipHashOverrideFn = hashFn;
+    }
 }
 
 uint64_t AudioSystem::getDroppedCommandCount() const noexcept {
@@ -1096,7 +1151,7 @@ Result<AudioBusHandle> AudioSystem::createBus(std::string_view name, AudioBusHan
             }
             b.name[copyLen] = '\0';
 
-            impl_->syncBusesToAudioThread();
+            (void)impl_->syncBusesToAudioThread();
             return AudioBusHandle{i, b.generation};
         }
     }
@@ -1192,7 +1247,9 @@ Result<void> AudioSystem::setBusParent(AudioBusHandle bus, AudioBusHandle parent
     }
 
     impl_->busMeta[busIdx].parentIndex = parentIdx;
-    impl_->syncBusesToAudioThread();
+    if (!impl_->syncBusesToAudioThread()) {
+        return Error{.code = ErrorCode::OutOfMemory, .message = "Audio command queue overflow"};
+    }
     return Result<void>::success();
 }
 
@@ -1200,6 +1257,7 @@ Result<void> AudioSystem::setBusGain(AudioBusHandle bus, float gain) noexcept {
     if (!isInitialized() || impl_ == nullptr) {
         return Error{.code = ErrorCode::InvalidState, .message = "AudioSystem is not initialized"};
     }
+    impl_->assertOwnerThread();
     uint32_t idx = 0U;
     if (!impl_->resolveBus(bus, idx)) {
         return Error{.code = ErrorCode::HandleResolutionFailed,
@@ -1210,7 +1268,9 @@ Result<void> AudioSystem::setBusGain(AudioBusHandle bus, float gain) noexcept {
     if (idx == 0U) {
         impl_->mainThreadMasterVolume = clamped;
     }
-    impl_->syncBusesToAudioThread();
+    if (!impl_->syncBusesToAudioThread()) {
+        return Error{.code = ErrorCode::OutOfMemory, .message = "Audio command queue overflow"};
+    }
     return Result<void>::success();
 }
 
@@ -1218,13 +1278,16 @@ Result<void> AudioSystem::setBusMuted(AudioBusHandle bus, bool muted) noexcept {
     if (!isInitialized() || impl_ == nullptr) {
         return Error{.code = ErrorCode::InvalidState, .message = "AudioSystem is not initialized"};
     }
+    impl_->assertOwnerThread();
     uint32_t idx = 0U;
     if (!impl_->resolveBus(bus, idx)) {
         return Error{.code = ErrorCode::HandleResolutionFailed,
                      .message = "Invalid or stale AudioBusHandle"};
     }
     impl_->busMeta[idx].muted = muted;
-    impl_->syncBusesToAudioThread();
+    if (!impl_->syncBusesToAudioThread()) {
+        return Error{.code = ErrorCode::OutOfMemory, .message = "Audio command queue overflow"};
+    }
     return Result<void>::success();
 }
 
@@ -1232,13 +1295,16 @@ Result<void> AudioSystem::setBusSolo(AudioBusHandle bus, bool solo) noexcept {
     if (!isInitialized() || impl_ == nullptr) {
         return Error{.code = ErrorCode::InvalidState, .message = "AudioSystem is not initialized"};
     }
+    impl_->assertOwnerThread();
     uint32_t idx = 0U;
     if (!impl_->resolveBus(bus, idx)) {
         return Error{.code = ErrorCode::HandleResolutionFailed,
                      .message = "Invalid or stale AudioBusHandle"};
     }
     impl_->busMeta[idx].solo = solo;
-    impl_->syncBusesToAudioThread();
+    if (!impl_->syncBusesToAudioThread()) {
+        return Error{.code = ErrorCode::OutOfMemory, .message = "Audio command queue overflow"};
+    }
     return Result<void>::success();
 }
 
@@ -1246,13 +1312,16 @@ Result<void> AudioSystem::setBusActive(AudioBusHandle bus, bool active) noexcept
     if (!isInitialized() || impl_ == nullptr) {
         return Error{.code = ErrorCode::InvalidState, .message = "AudioSystem is not initialized"};
     }
+    impl_->assertOwnerThread();
     uint32_t idx = 0U;
     if (!impl_->resolveBus(bus, idx)) {
         return Error{.code = ErrorCode::HandleResolutionFailed,
                      .message = "Invalid or stale AudioBusHandle"};
     }
     impl_->busMeta[idx].active = active;
-    impl_->syncBusesToAudioThread();
+    if (!impl_->syncBusesToAudioThread()) {
+        return Error{.code = ErrorCode::OutOfMemory, .message = "Audio command queue overflow"};
+    }
     return Result<void>::success();
 }
 
@@ -1408,7 +1477,7 @@ Result<AudioClipHandle> AudioSystem::loadClipFromFile(std::string_view filePath)
         return Error{.code = ErrorCode::InvalidArgument, .message = "Audio file path is empty"};
     }
 
-    const uint64_t hash = fnv1a64(filePath);
+    const uint64_t hash = impl_->hashClipPath(filePath);
     for (size_t i = 0; i < impl_->cachedClipRefs.size();) {
         const CachedClipRef& ref = impl_->cachedClipRefs[i];
         AudioClipSlot* existing = impl_->clips->get(ref.handle);
@@ -1417,7 +1486,7 @@ Result<AudioClipHandle> AudioSystem::loadClipFromFile(std::string_view filePath)
             impl_->cachedClipRefs.pop_back();
             continue;
         }
-        if (ref.pathHash == hash) {
+        if (ref.pathHash == hash && ref.filePath == filePath) {
             existing->lastUsedTick = ++impl_->cacheTick;
             ++impl_->cacheHits;
             return ref.handle;
@@ -1520,7 +1589,8 @@ Result<AudioClipHandle> AudioSystem::loadClipFromFile(std::string_view filePath)
         return Error{.code = ErrorCode::OutOfMemory,
                      .message = "AudioSystem clip registry capacity exhausted"};
     }
-    impl_->cachedClipRefs.push_back(CachedClipRef{.pathHash = hash, .handle = handle});
+    impl_->cachedClipRefs.push_back(
+        CachedClipRef{.pathHash = hash, .filePath = std::string(filePath), .handle = handle});
     return handle;
 }
 
@@ -1528,9 +1598,10 @@ void AudioSystem::unloadCachedClip(std::string_view filePath) noexcept {
     if (!isInitialized() || impl_ == nullptr || impl_->clips == nullptr || filePath.empty()) {
         return;
     }
-    const uint64_t hash = fnv1a64(filePath);
+    const uint64_t hash = impl_->hashClipPath(filePath);
     for (size_t i = 0; i < impl_->cachedClipRefs.size(); ++i) {
-        if (impl_->cachedClipRefs[i].pathHash == hash) {
+        if (impl_->cachedClipRefs[i].pathHash == hash &&
+            impl_->cachedClipRefs[i].filePath == filePath) {
             const AudioClipHandle h = impl_->cachedClipRefs[i].handle;
             impl_->cachedClipRefs[i] = impl_->cachedClipRefs.back();
             impl_->cachedClipRefs.pop_back();
@@ -1633,12 +1704,11 @@ Result<AudioStreamHandle> AudioSystem::createStream(const AudioStreamDesc& desc)
     const uint32_t threshold = std::clamp(desc.refillThresholdFrames, 256U, bufFrames / 2U);
     const uint32_t chunkFrames = std::min(4096U, bufFrames / 2U);
 
-    static std::array<uint32_t, kMaxAudioStreams> sStreamGenerations{};
-    uint32_t gen = sStreamGenerations[freeIdx];
+    uint32_t gen = impl_->streamGenerations[freeIdx];
     if (gen == 0U) {
         gen = 1U;
     }
-    sStreamGenerations[freeIdx] = (gen + 1U == 0U) ? 1U : (gen + 1U);
+    impl_->streamGenerations[freeIdx] = (gen + 1U == 0U) ? 1U : (gen + 1U);
 
     auto slot = std::make_unique<AudioStreamSlot>();
     slot->generation = gen;

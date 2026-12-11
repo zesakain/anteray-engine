@@ -206,6 +206,11 @@ public:
     /// `frameCount` frames into `outSamples` (size must be >= `frameCount * channels`).
     void renderMixForTesting(float* outSamples, uint32_t frameCount, uint32_t channels) noexcept;
 
+    /// Test seam: overrides the FNV-1a path hash function used by `loadClipFromFile` /
+    /// `unloadCachedClip` to deterministically test hash-collision handling. Pass `nullptr` to
+    /// restore the default FNV-1a hash.
+    void setClipPathHashOverrideForTesting(uint64_t (*hashFn)(std::string_view) noexcept) noexcept;
+
     [[nodiscard]] uint64_t getDroppedCommandCount() const noexcept;
     [[nodiscard]] uint64_t getCallbackCount() const noexcept;
 
