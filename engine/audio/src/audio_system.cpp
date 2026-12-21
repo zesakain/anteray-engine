@@ -715,10 +715,8 @@ Result<void> AudioSystem::initializeWithBackend(std::unique_ptr<AudioBackend> ba
     if (impl_ == nullptr) {
         impl_ = std::make_unique<Impl>();
     }
-    const uint32_t hwRate = (backend->getCapabilities().nativeSampleRateHz > 0U)
-                                ? backend->getCapabilities().nativeSampleRateHz
-                                : config.sampleRateHz;
-    impl_->initialize(config.maxVoices, hwRate);
+    const uint32_t renderRate = backend->getRenderSampleRateHz();
+    impl_->initialize(config.maxVoices, renderRate > 0U ? renderRate : config.sampleRateHz);
     backend->setRenderCallback(&Impl::renderCallback, impl_.get());
 
     backend_ = std::move(backend);
@@ -744,7 +742,7 @@ void AudioSystem::update() noexcept {
         return;
     }
     if (backend_ != nullptr && backend_->pollDeviceEvents() && impl_ != nullptr) {
-        const uint32_t newRate = backend_->getCapabilities().nativeSampleRateHz;
+        const uint32_t newRate = backend_->getRenderSampleRateHz();
         if (newRate >= 8000U && newRate <= 192000U &&
             newRate != impl_->outputSampleRateHz.load(std::memory_order_relaxed)) {
             impl_->outputSampleRateHz.store(newRate, std::memory_order_release);

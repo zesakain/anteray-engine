@@ -106,6 +106,9 @@ void writeFileBytes(const std::filesystem::path& path, const std::vector<std::by
 // Controllable mock backend for H-4 (device sample rate change) and concurrent callback tests.
 class MockControllableBackend final : public eng::audio::AudioBackend {
 public:
+    explicit MockControllableBackend(uint32_t fixedRenderRate = 0U) noexcept
+        : fixedRenderRate_{fixedRenderRate} {}
+
     [[nodiscard]] eng::Result<void> initialize(const eng::audio::AudioConfig& config) override {
         caps_.backendName = "MockAudio";
         caps_.nativeFormat = eng::audio::AudioSampleFormat::Float32;
@@ -129,6 +132,9 @@ public:
     [[nodiscard]] bool isInitialized() const noexcept override { return initialized_; }
     [[nodiscard]] const eng::audio::AudioCapabilities& getCapabilities() const noexcept override {
         return caps_;
+    }
+    [[nodiscard]] uint32_t getRenderSampleRateHz() const noexcept override {
+        return fixedRenderRate_ > 0U ? fixedRenderRate_ : caps_.nativeSampleRateHz;
     }
     [[nodiscard]] std::string_view getBackendName() const noexcept override { return "MockAudio"; }
     [[nodiscard]] uint32_t
@@ -167,6 +173,7 @@ private:
     eng::audio::AudioRenderCallback cb_{nullptr};
     void* userData_{nullptr};
     uint32_t pendingRateChange_{0U};
+    uint32_t fixedRenderRate_;
     bool initialized_{false};
 };
 
@@ -501,6 +508,44 @@ void testH1Float32AndDspSanitization() {
 
     audio.shutdown();
     std::cout << "[PASS] testH1Float32AndDspSanitization\n";
+}
+
+// A backend with its own conversion stage keeps its callback PCM rate when the device changes.
+void testRenderRateIndependentOfDeviceRate(const std::filesystem::path& tempDir) {
+    constexpr uint32_t kRenderRate = 32000U;
+    constexpr float kSlope = 0.001F;
+    std::vector<float> pcm(256U * 2U);
+    for (size_t frame = 0; frame < pcm.size() / 2U; ++frame) {
+        pcm[frame * 2U] = pcm[frame * 2U + 1U] = static_cast<float>(frame) * kSlope;
+    }
+    const auto path = (tempDir / "render_rate_ramp.wav").string();
+    writeFileBytes(path, buildFloatWav(kRenderRate, 2U, pcm));
+
+    auto backend = std::make_unique<MockControllableBackend>(kRenderRate);
+    auto* mock = backend.get();
+    eng::audio::AudioSystem audio;
+    TEST_CHECK(audio.initializeWithBackend(std::move(backend), makeNullConfig(8U, 44100U))
+                   .hasValue());
+    TEST_CHECK(audio.getCapabilities().nativeSampleRateHz == 44100U);
+
+    const auto stream = audio.createStream({.filePath = path, .bufferFrames = 1024U});
+    TEST_CHECK(stream.hasValue());
+    TEST_CHECK(audio.playStream(stream.value(), 1.0F).hasValue());
+
+    std::array<float, 32U * 2U> mix{};
+    const auto checkRamp = [&](uint32_t firstFrame) {
+        mock->pumpCallback(mix.data(), 32U, 2U);
+        for (uint32_t frame = 0; frame < 32U; ++frame) {
+            const float expected = static_cast<float>(firstFrame + frame) * kSlope;
+            TEST_CHECK(std::fabs(mix[frame * 2U] - expected) < 1e-5F);
+        }
+    };
+    checkRamp(0U);
+    mock->triggerSampleRateChange(48000U);
+    audio.update();
+    TEST_CHECK(audio.getCapabilities().nativeSampleRateHz == 48000U);
+    checkRamp(32U);
+    std::cout << "[PASS] testRenderRateIndependentOfDeviceRate\n";
 }
 
 // N-3 & H-4: Deterministic non-constant ramp waveform tests for streaming resampling,
@@ -883,6 +928,7 @@ int main() {
     testN1VoiceLifecycleRaceAndReclamation();
     testC2AndH3ConcurrentSeekAndJobSystemRebind(tempDir);
     testH1Float32AndDspSanitization();
+    testRenderRateIndependentOfDeviceRate(tempDir);
     testN3StreamingResamplingWaveforms(tempDir);
     testM1AndM2DirtyBusSyncAndHashCollision(tempDir);
     testN2OwnerThreadAffinity(tempDir);

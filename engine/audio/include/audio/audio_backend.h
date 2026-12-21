@@ -61,6 +61,13 @@ public:
     /// Returns accurate capabilities of this backend.
     [[nodiscard]] virtual const AudioCapabilities& getCapabilities() const noexcept = 0;
 
+    /// Sample rate of the Float32 frames requested from the render callback, in Hz.
+    /// Backends with an intermediate stream must report its input rate, not the device rate.
+    /// A zero rate means it is unknown; AudioSystem then uses the requested configuration.
+    [[nodiscard]] virtual uint32_t getRenderSampleRateHz() const noexcept {
+        return getCapabilities().nativeSampleRateHz;
+    }
+
     /// Returns the human-readable backend identifier (e.g. "NullAudio", "SDL3").
     [[nodiscard]] virtual std::string_view getBackendName() const noexcept = 0;
 

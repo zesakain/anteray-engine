@@ -26,6 +26,10 @@ public:
         return capabilities_;
     }
 
+    [[nodiscard]] uint32_t getRenderSampleRateHz() const noexcept override {
+        return initialized_ ? config_.sampleRateHz : 0U;
+    }
+
     [[nodiscard]] std::string_view getBackendName() const noexcept override { return "SDL3"; }
 
     [[nodiscard]] uint32_t

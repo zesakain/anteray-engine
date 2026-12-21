@@ -27,4 +27,4 @@ This document supplements [audio_architecture.md](audio_architecture.md) with th
 
 - `AudioCommandQueue<512>` is a pre-allocated lock-free SPSC ring buffer (`head_`, `tail_` with `acquire`/`release` ordering). Overflow returns `ErrorCode::OutOfMemory` and increments `droppedCount_`.
 - `mixAudioBlock()` drains up to `256` commands per callback, sums active voices with linear pitch interpolation and `voiceGain * masterGain`, wraps looping cursors, marks completed one-shot voices `VoiceState::Stopping`, and clamps final samples to `[-1.0F, 1.0F]`.
-- Zero heap allocation, zero mutexes, zero I/O, zero logging, and zero ECS/Lua calls occur in the audio callback.
+- The engine mixer performs no heap allocations, mutex operations, I/O, logging, or ECS/Lua calls. SDL3 stream submission is outside that guarantee: its internal queue can lock or allocate. The mixer runs at the stream input rate; SDL3 converts to the device rate.

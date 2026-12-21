@@ -67,10 +67,11 @@ Milestone 13A established `engine/audio` (`AudioSystem`, `AudioBackend`, `NullAu
 
 ## 7. Real-Time Safety Assessment
 
-- **Can SDL3 Audio meet ANTERAY's real-time rules?** **Yes, with disciplined usage**:
-  - **Setup on main thread**: `SDL_OpenAudioDeviceStream` and all stream/buffer creation happen in `AudioBackend::initialize()` on the main thread (never in the callback).
-  - **Zero-allocation callback**: Inside `SDL_AudioStreamCallback`, the backend mixes active voices from a **pre-allocated voice pool** into a fixed stack/pre-allocated `float` scratch buffer and submits via `SDL_PutAudioStreamData()`. Matching `spec` (`SDL_AUDIO_F32`, native sample rate/channels) avoids internal resampler allocations.
-  - **Main-thread -> Audio-thread communication**: Use a bounded, lock-free **SPSC command ring buffer** (e.g., play/stop/gain commands) and atomic telemetry counters. Never call `ENG_LOG_*`, Lua, Flecs, `malloc`/`new`, or `std::mutex` inside the callback.
+- **Engine mixer vs. SDL3 stream**: The engine mixer follows the real-time rules; the entire SDL3 device callback does not carry that guarantee.
+  - **Setup on main thread**: `SDL_OpenAudioDeviceStream` opens the stream on the main thread.
+  - **Mixer**: Active voices use a pre-allocated pool and fixed-size scratch storage. The mixer produces frames at the SDL3 stream input rate, which stays independent of the native device rate.
+  - **SDL3 submission**: `SDL_PutAudioStreamData()` can lock or allocate in SDL3's internal queue, even when the formats match. SDL3 also handles device-rate conversion when needed.
+  - **Main-thread -> Audio-thread communication**: Use a bounded, lock-free **SPSC command ring buffer** (e.g., play/stop/gain commands) and atomic telemetry counters. Keep logging, Lua, Flecs, direct allocation, and mutex operations out of the engine mixer.
   - **Safe shutdown**: `SDL_DestroyAudioStream(stream)` synchronizes with any running callback before returning, preventing callback use-after-free when tearing down `AudioSystem` or `SdlAudioBackend`.
 
 ## 8. Dependency and Distribution Impact
@@ -121,7 +122,7 @@ Milestone 13A established `engine/audio` (`AudioSystem`, `AudioBackend`, `NullAu
 
 ## 15. Risks and Limitations
 
-- `SDL_PutAudioStreamData` inside `SDL_AudioStreamCallback` relies on SDL3's internal stream buffer; if `src_spec` != `dst_spec`, SDL3's resampler may allocate internal scratch buffers on format change. Mitigation: configure stream to match native device rate or lock format at `initialize()`.
+- `SDL_PutAudioStreamData` and SDL3's resampler can allocate internally. Measure the hardware callback separately from the engine mixer when evaluating latency or underruns.
 - `SDL_InitSubSystem(SDL_INIT_AUDIO)` / `SDL_PollEvent` interaction between `engine/platform` and `engine/audio` must be coordinated so `engine/platform` does not discard `SDL_EVENT_AUDIO_DEVICE_*` silently if `engine/audio` relies on them.
 - Windows runtime behavior and Linux PipeWire/ALSA edge cases remain unverified until 13B implementation and multi-platform testing.
 

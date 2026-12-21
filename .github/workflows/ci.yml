@@ -89,10 +89,13 @@ jobs:
           sudo ldconfig
 
       - name: Configure Preset (${{ matrix.preset }})
-        run: cmake --preset ${{ matrix.preset }} -DANTERAY_BUILD_TESTS=OFF -DANTERAY_BUILD_HUB=ON
+        run: cmake --preset ${{ matrix.preset }} -DANTERAY_BUILD_TESTS=ON -DANTERAY_BUILD_HUB=ON
 
       - name: Compile Binaries (${{ matrix.preset }})
         run: cmake --build --preset ${{ matrix.preset }}
+
+      - name: Run Audio Tests (${{ matrix.preset }})
+        run: ctest --preset ${{ matrix.preset }} --no-tests=error -R '^audio_'
 
       - name: Package Release Binary (CPack)
         if: matrix.preset == 'release'

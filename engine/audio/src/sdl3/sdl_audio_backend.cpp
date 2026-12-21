@@ -303,7 +303,7 @@ void SDLCALL SdlAudioBackend::streamCallback(void* userdata, SDL_AudioStream* st
     const AudioRenderCallback cb = self->renderCallback_.load(std::memory_order_acquire);
     void* cbUserData = self->renderUserData_.load(std::memory_order_acquire);
 
-    // Fixed stack scratch buffer: zero heap allocations, zero locks on the audio thread.
+    // Engine mixing uses a fixed stack buffer. SDL's submission below can lock or allocate.
     std::array<float, kMaxCallbackChunkFrames * kMaxSupportedChannels> scratch{};
 
     while (framesRemaining > 0U) {
