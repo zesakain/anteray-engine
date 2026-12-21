@@ -3,11 +3,14 @@
 
 #include "panels/inspector_panel.h"
 
+#include "audio/audio_system.h"
 #include "core/log.h"
 #include "core/time/cpu_profiler.h"
+#include "editor/audio_editor_service.h"
 #include "editor/editor_theme.h"
 #include "editor/selection_model.h"
 #include "editor/ui_helpers.h"
+#include "framework/audio_components.h"
 #include "framework/character_animation.h"
 #include "framework/character_components.h"
 #include "framework/third_person_camera.h"
@@ -1668,6 +1671,131 @@ void InspectorPanel::draw(EditorContext& ctx) {
                     ImGui::PopID();
                 }
 
+                // AudioListenerComponent
+                if (e.has<framework::AudioListenerComponent>()) {
+                    ImGui::PushID("AudioListener");
+                    if (ImGui::CollapsingHeader("Audio Listener", ImGuiTreeNodeFlags_DefaultOpen)) {
+                        auto* lc = e.get_mut<framework::AudioListenerComponent>();
+                        bool changed = false;
+                        changed |= ImGui::Checkbox("Active", &lc->active);
+                        changed |= ImGui::DragInt("Priority", &lc->priority, 1.0F, -100, 100);
+                        changed |= ImGui::Checkbox("Estimate Velocity", &lc->estimateVelocity);
+                        if (changed) {
+                            e.modified<framework::AudioListenerComponent>();
+                            ctx.markDirty();
+                        }
+                        if (ctx.audioSystem != nullptr && ctx.audioSystem->isInitialized()) {
+                            const auto& liveListener = ctx.audioSystem->getListener();
+                            ImGui::TextDisabled("Live Pos: (%.2f, %.2f, %.2f)",
+                                                liveListener.position.x, liveListener.position.y,
+                                                liveListener.position.z);
+                            ImGui::TextDisabled("Live Fwd: (%.2f, %.2f, %.2f)",
+                                                liveListener.forward.x, liveListener.forward.y,
+                                                liveListener.forward.z);
+                        }
+                        if (ImGui::Button("Remove Audio Listener")) {
+                            e.remove<framework::AudioListenerComponent>();
+                            ctx.markDirty();
+                        }
+                    }
+                    ImGui::PopID();
+                }
+
+                // AudioSourceComponent
+                if (e.has<framework::AudioSourceComponent>()) {
+                    ImGui::PushID("AudioSource");
+                    if (ImGui::CollapsingHeader("Audio Source", ImGuiTreeNodeFlags_DefaultOpen)) {
+                        auto* sc = e.get_mut<framework::AudioSourceComponent>();
+                        bool changed = false;
+
+                        if (ImGui::InputText("Clip Path", sc->clipPath.data(),
+                                             sc->clipPath.size())) {
+                            sc->clipHandle = {};
+                            sc->clipLoadAttempted = false;
+                            changed = true;
+                        }
+                        if (ImGui::InputText("Bus Name", sc->busName.data(), sc->busName.size())) {
+                            sc->busHandle = {};
+                            changed = true;
+                        }
+                        changed |= ImGui::Checkbox("Enabled", &sc->enabled);
+                        changed |= ImGui::SliderFloat("Volume", &sc->volume, 0.0F, 4.0F, "%.2f");
+                        changed |= ImGui::SliderFloat("Pitch", &sc->pitch, 0.1F, 4.0F, "%.2f");
+                        changed |= ImGui::Checkbox("Loop", &sc->loop);
+                        changed |= ImGui::Checkbox("Play On Start", &sc->playOnStart);
+
+                        ImGui::Separator();
+                        changed |= ImGui::Checkbox("Spatialized", &sc->spatialized);
+                        if (sc->spatialized) {
+                            int attenIdx = static_cast<int>(sc->attenuationModel);
+                            const char* attenNames[] = {"Linear", "InverseDistance", "Exponential"};
+                            if (ImGui::Combo("Attenuation", &attenIdx, attenNames, 3)) {
+                                sc->attenuationModel =
+                                    static_cast<audio::AttenuationModel>(attenIdx);
+                                sc->spatialDirty = true;
+                                changed = true;
+                            }
+                            if (ImGui::DragFloat("Min Distance (m)", &sc->referenceDistanceMeters,
+                                                 0.1F, 0.01F, 100.0F)) {
+                                sc->spatialDirty = true;
+                                changed = true;
+                            }
+                            if (ImGui::DragFloat("Max Distance (m)", &sc->maxDistanceMeters, 0.5F,
+                                                 0.1F, 1000.0F)) {
+                                sc->spatialDirty = true;
+                                changed = true;
+                            }
+                            if (ImGui::DragFloat("Rolloff Factor", &sc->rolloffFactor, 0.05F, 0.0F,
+                                                 10.0F)) {
+                                sc->spatialDirty = true;
+                                changed = true;
+                            }
+                            changed |= ImGui::Checkbox("Doppler Enabled", &sc->dopplerEnabled);
+                            if (sc->dopplerEnabled) {
+                                changed |= ImGui::SliderFloat("Doppler Factor", &sc->dopplerFactor,
+                                                              0.0F, 4.0F, "%.2f");
+                            }
+                        }
+
+                        const char* stateStr =
+                            (sc->playbackState == audio::PlaybackState::Playing)
+                                ? "Playing"
+                                : ((sc->playbackState == audio::PlaybackState::Paused) ? "Paused"
+                                                                                       : "Stopped");
+                        ImGui::Text("Playback State: %s", stateStr);
+                        if (ImGui::Button("Play")) {
+                            sc->playRequested = true;
+                            changed = true;
+                        }
+                        ImGui::SameLine();
+                        if (ImGui::Button("Pause")) {
+                            sc->pauseRequested = true;
+                            changed = true;
+                        }
+                        ImGui::SameLine();
+                        if (ImGui::Button("Stop")) {
+                            sc->stopRequested = true;
+                            changed = true;
+                        }
+                        if (ctx.audioService != nullptr && sc->clipPath[0] != '\0') {
+                            ImGui::SameLine();
+                            if (ImGui::Button("Preview Clip")) {
+                                (void)ctx.audioService->playPreview(sc->clipPath.data());
+                            }
+                        }
+
+                        if (changed) {
+                            e.modified<framework::AudioSourceComponent>();
+                            ctx.markDirty();
+                        }
+                        if (ImGui::Button("Remove Audio Source")) {
+                            e.remove<framework::AudioSourceComponent>();
+                            ctx.markDirty();
+                        }
+                    }
+                    ImGui::PopID();
+                }
+
                 ImGui::Spacing();
                 ImGui::Separator();
                 ImGui::Spacing();
@@ -1686,6 +1814,8 @@ void InspectorPanel::draw(EditorContext& ctx) {
                     bool hasDirLight = e.has<render::DirectionalLightComponent>();
                     bool hasPointLight = e.has<render::PointLightComponent>();
                     bool hasCamera = e.has<render::CameraComponent>();
+                    bool hasAudioListener = e.has<framework::AudioListenerComponent>();
+                    bool hasAudioSource = e.has<framework::AudioSourceComponent>();
 
                     ImGui::TextDisabled("Physics");
                     if (ImGui::MenuItem("Transform", nullptr, false, !hasTransform)) {
@@ -1743,6 +1873,17 @@ void InspectorPanel::draw(EditorContext& ctx) {
                             .updateInterval = 0.0f,
                             .timeSinceLastUpdate = 0.0f,
                         });
+                        ctx.markDirty();
+                    }
+
+                    ImGui::Separator();
+                    ImGui::TextDisabled("Audio");
+                    if (ImGui::MenuItem("Audio Listener", nullptr, false, !hasAudioListener)) {
+                        e.set<framework::AudioListenerComponent>({});
+                        ctx.markDirty();
+                    }
+                    if (ImGui::MenuItem("Audio Source", nullptr, false, !hasAudioSource)) {
+                        e.set<framework::AudioSourceComponent>({});
                         ctx.markDirty();
                     }
                     ImGui::EndPopup();

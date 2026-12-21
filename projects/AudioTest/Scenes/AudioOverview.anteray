@@ -1,0 +1,96 @@
+{
+  "formatVersion": 1,
+  "metadata": {
+    "name": "AudioOverview",
+    "generator": "ANTERAY AudioTest 13H",
+    "timestamp": 1797049740
+  },
+  "entities": [
+    {
+      "id": 1,
+      "name": "PlayerListener",
+      "components": {
+        "Transform": { "position": [0, 1.6, 0], "rotation": [0, 0, 0, 1], "scale": [1, 1, 1] },
+        "Camera": { "fovDegrees": 60.0, "nearPlane": 0.1, "farPlane": 500.0, "primary": true },
+        "AudioListener": { "active": true, "priority": 10, "estimateVelocity": true }
+      }
+    },
+    {
+      "id": 2,
+      "name": "SunLight",
+      "components": {
+        "Transform": { "position": [0, 10, 0], "rotation": [-0.35, 0.2, 0.1, 0.91], "scale": [1, 1, 1] },
+        "DirectionalLight": { "color": [1.0, 0.98, 0.95], "intensity": 2.5, "castShadows": false }
+      }
+    },
+    {
+      "id": 3,
+      "name": "AmbientWindSource",
+      "components": {
+        "Transform": { "position": [0, 2, -4], "rotation": [0, 0, 0, 1], "scale": [1, 1, 1] },
+        "AudioSource": {
+          "clipPath": "projects/AudioTest/Assets/Audio/ambient/wind_loop_48k_mono.wav",
+          "busName": "Master",
+          "volume": 0.45,
+          "pitch": 1.0,
+          "loop": true,
+          "playOnStart": true,
+          "spatialized": false,
+          "attenuationModel": 1,
+          "referenceDistanceMeters": 1.0,
+          "maxDistanceMeters": 50.0,
+          "rolloffFactor": 1.0,
+          "dopplerEnabled": false,
+          "dopplerFactor": 1.0,
+          "enabled": true
+        }
+      }
+    },
+    {
+      "id": 4,
+      "name": "SpatialBeaconLeft",
+      "components": {
+        "Transform": { "position": [-5, 1.5, -3], "rotation": [0, 0, 0, 1], "scale": [1, 1, 1] },
+        "AudioSource": {
+          "clipPath": "projects/AudioTest/Assets/Audio/spatial/beacon_48k_mono.wav",
+          "busName": "Master",
+          "volume": 0.8,
+          "pitch": 1.0,
+          "loop": true,
+          "playOnStart": true,
+          "spatialized": true,
+          "attenuationModel": 1,
+          "referenceDistanceMeters": 1.0,
+          "maxDistanceMeters": 30.0,
+          "rolloffFactor": 1.0,
+          "dopplerEnabled": true,
+          "dopplerFactor": 1.0,
+          "enabled": true
+        }
+      }
+    },
+    {
+      "id": 5,
+      "name": "MusicSource",
+      "components": {
+        "Transform": { "position": [4, 1.5, -5], "rotation": [0, 0, 0, 1], "scale": [1, 1, 1] },
+        "AudioSource": {
+          "clipPath": "projects/AudioTest/Assets/Audio/music/theme_48k_stereo.wav",
+          "busName": "Master",
+          "volume": 0.6,
+          "pitch": 1.0,
+          "loop": true,
+          "playOnStart": false,
+          "spatialized": false,
+          "attenuationModel": 1,
+          "referenceDistanceMeters": 1.0,
+          "maxDistanceMeters": 50.0,
+          "rolloffFactor": 1.0,
+          "dopplerEnabled": false,
+          "dopplerFactor": 1.0,
+          "enabled": true
+        }
+      }
+    }
+  ]
+}

@@ -22,11 +22,13 @@ Result<void> NullAudioBackend::initialize(const AudioConfig& config) {
     capabilities_.nativeFormat = AudioSampleFormat::Float32;
     capabilities_.nativeSampleRateHz = config.sampleRateHz;
     capabilities_.nativeChannels = config.channels;
+    capabilities_.actualBufferFrames = config.bufferFrames;
     capabilities_.maxConcurrentVoices = config.maxVoices;
     capabilities_.hasPhysicalOutput = false;
     capabilities_.supportsDeviceEnumeration = false;
-    capabilities_.supportsSpatialAudio = false;
-    capabilities_.supportsStreaming = false;
+    capabilities_.supportsHotPlug = false;
+    capabilities_.supportsSpatialAudio = true;
+    capabilities_.supportsStreaming = true;
     capabilities_.isHeadless = true;
 
     initialized_ = true;
@@ -47,7 +49,10 @@ void NullAudioBackend::shutdown() noexcept {
     capabilities_.nativeFormat = AudioSampleFormat::Unknown;
     capabilities_.nativeSampleRateHz = 0;
     capabilities_.nativeChannels = 0;
+    capabilities_.actualBufferFrames = 0;
     capabilities_.maxConcurrentVoices = 0;
+    renderCallback_ = nullptr;
+    renderUserData_ = nullptr;
     ENG_LOG_INFO("Audio", "NullAudioBackend shut down");
 }
 
@@ -56,6 +61,11 @@ NullAudioBackend::enumerateOutputDevices(std::span<AudioDeviceInfo> outDevices) 
     (void)outDevices;
     // Headless backend does not expose physical audio output devices.
     return 0;
+}
+
+void NullAudioBackend::setRenderCallback(AudioRenderCallback callback, void* userData) noexcept {
+    renderCallback_ = callback;
+    renderUserData_ = userData;
 }
 
 Result<void> NullAudioBackend::suspend() noexcept {

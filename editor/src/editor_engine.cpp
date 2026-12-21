@@ -7,6 +7,7 @@
 #include "core/log.h"
 #include "core/time/cpu_profiler.h"
 #include "core/time/frame_telemetry.h"
+#include "editor/audio_editor_service.h"
 #include "editor/editor_preferences_serializer.h"
 #include "editor/editor_theme.h"
 #include "editor/hierarchy_panel.h"
@@ -15,6 +16,7 @@
 #include "framework/runtime_session.h"
 #include "imgui_rhi_backend.h"
 #include "imgui_utils.h"
+#include "panels/audio_panel.h"
 #include "panels/conductor_panel.h"
 #include "panels/console_panel.h"
 #include "panels/content_browser_panel.h"
@@ -258,6 +260,8 @@ struct EditorEngine::Impl {
 
     framework::RuntimeSession internalRuntimeSession{};
     framework::RuntimeSession* runtimeSession{&internalRuntimeSession};
+    audio::AudioSystem* audioSystem{nullptr};
+    AudioEditorService audioService{};
 
     std::bitset<static_cast<size_t>(platform::KeyCode::Count)> lastKeys{};
     std::string clipboardData{};
@@ -426,6 +430,7 @@ bool EditorEngine::initialize(rhi::RhiDevice& rhiDevice, const EditorConfig& con
     impl_->workspaceManager.registerPanel(std::make_unique<ConsolePanel>());
     impl_->workspaceManager.registerPanel(std::make_unique<MetricsPanel>());
     impl_->workspaceManager.registerPanel(std::make_unique<ConductorPanel>());
+    impl_->workspaceManager.registerPanel(std::make_unique<AudioPanel>());
     impl_->workspaceManager.registerPanel(std::make_unique<ContentBrowserPanel>());
     impl_->workspaceManager.registerPanel(std::make_unique<SettingsPanel>());
 
@@ -512,6 +517,8 @@ void EditorEngine::shutdown() {
         if (impl_->config.autoSaveLayout) {
             (void)impl_->workspaceManager.saveLayout();
         }
+
+        impl_->audioService.shutdown();
 
         if (impl_->runtimeSession != nullptr && impl_->runtimeSession->isSimulating()) {
             (void)impl_->runtimeSession->stop();
@@ -631,6 +638,9 @@ void EditorEngine::beginFrame(Duration dt, uint32_t width, uint32_t height) {
     impl_->context.hasGpuTiming = impl_->telemetryTracker.hasGpuTiming();
     impl_->context.gpuTimeMs = impl_->telemetryTracker.gpuTimeMs();
     impl_->context.averageGpuTimeMs = impl_->telemetryTracker.averageGpuTimeMs();
+    impl_->audioService.update();
+    impl_->context.audioSystem = impl_->audioSystem;
+    impl_->context.audioService = &impl_->audioService;
     impl_->context.telemetry = &impl_->telemetryTracker;
 
     impl_->context.runtimeSession = impl_->runtimeSession;
@@ -909,6 +919,27 @@ void EditorEngine::bindRuntimeSession(framework::RuntimeSession* session) noexce
     if (impl_->context.conductor != nullptr) {
         impl_->runtimeSession->setEditConductor(impl_->context.conductor);
     }
+    if (impl_->audioSystem != nullptr) {
+        impl_->runtimeSession->setAudioSystem(impl_->audioSystem);
+    }
+}
+
+void EditorEngine::bindAudioSystem(audio::AudioSystem* audioSystem) noexcept {
+    impl_->audioSystem = audioSystem;
+    impl_->audioService.bindAudioSystem(audioSystem);
+    impl_->context.audioSystem = audioSystem;
+    impl_->context.audioService = &impl_->audioService;
+    if (impl_->runtimeSession != nullptr) {
+        impl_->runtimeSession->setAudioSystem(audioSystem);
+    }
+}
+
+audio::AudioSystem* EditorEngine::getAudioSystem() const noexcept {
+    return impl_->audioSystem;
+}
+
+AudioEditorService& EditorEngine::getAudioEditorService() noexcept {
+    return impl_->audioService;
 }
 
 framework::RuntimeSession& EditorEngine::getRuntimeSession() noexcept {

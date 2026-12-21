@@ -1,0 +1,15 @@
+{
+  "formatVersion": 1,
+  "projectName": "AudioTest",
+  "engineVersion": "0.1.0",
+  "startupScene": "Scenes/AudioOverview.anteray",
+  "assetDirectories": [
+    "Assets",
+    "Scenes",
+    "Scripts",
+    "Config"
+  ],
+  "templateOrigin": "audio_qa_suite",
+  "createdTimestamp": 1797049740,
+  "lastModifiedTimestamp": 1797049740
+}

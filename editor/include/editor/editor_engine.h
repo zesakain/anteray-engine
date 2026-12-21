@@ -58,8 +58,13 @@ struct GpuPassTimings;
 struct RenderStats;
 } // namespace eng::render
 
+namespace eng::audio {
+class AudioSystem;
+} // namespace eng::audio
+
 namespace eng::editor {
 
+class AudioEditorService;
 class EditorCamera;
 class SelectionModel;
 class WorkspaceManager;
@@ -163,6 +168,15 @@ public:
 
     /// Binds an external runtime simulation session, or uses the internal session if null.
     void bindRuntimeSession(framework::RuntimeSession* session) noexcept;
+
+    /// Binds the shared AudioSystem for editor preview, mixer editing, and diagnostics.
+    void bindAudioSystem(audio::AudioSystem* audioSystem) noexcept;
+
+    /// Returns the bound AudioSystem (or nullptr if none).
+    [[nodiscard]] audio::AudioSystem* getAudioSystem() const noexcept;
+
+    /// Returns the Editor's AudioEditorService (preview, WAV inspection, diagnostics).
+    [[nodiscard]] AudioEditorService& getAudioEditorService() noexcept;
 
     /// Returns the runtime simulation session.
     [[nodiscard]] framework::RuntimeSession& getRuntimeSession() noexcept;

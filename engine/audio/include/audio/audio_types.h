@@ -80,9 +80,11 @@ struct AudioCapabilities {
     AudioSampleFormat nativeFormat{AudioSampleFormat::Unknown};
     uint32_t nativeSampleRateHz{0};
     uint32_t nativeChannels{0};
+    uint32_t actualBufferFrames{0};
     uint32_t maxConcurrentVoices{0};
     bool hasPhysicalOutput{false};
     bool supportsDeviceEnumeration{false};
+    bool supportsHotPlug{false};
     bool supportsSpatialAudio{false};
     bool supportsStreaming{false};
     bool isHeadless{true};

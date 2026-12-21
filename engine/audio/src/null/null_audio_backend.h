@@ -28,6 +28,8 @@ public:
     [[nodiscard]] uint32_t
     enumerateOutputDevices(std::span<AudioDeviceInfo> outDevices) const noexcept override;
 
+    void setRenderCallback(AudioRenderCallback callback, void* userData) noexcept override;
+
     [[nodiscard]] Result<void> suspend() noexcept override;
     [[nodiscard]] Result<void> resume() noexcept override;
 
@@ -37,13 +39,17 @@ private:
         .nativeFormat = AudioSampleFormat::Unknown,
         .nativeSampleRateHz = 0,
         .nativeChannels = 0,
+        .actualBufferFrames = 0,
         .maxConcurrentVoices = 0,
         .hasPhysicalOutput = false,
         .supportsDeviceEnumeration = false,
+        .supportsHotPlug = false,
         .supportsSpatialAudio = false,
         .supportsStreaming = false,
         .isHeadless = true,
     };
+    AudioRenderCallback renderCallback_{nullptr};
+    void* renderUserData_{nullptr};
     bool initialized_{false};
     bool suspended_{false};
 };

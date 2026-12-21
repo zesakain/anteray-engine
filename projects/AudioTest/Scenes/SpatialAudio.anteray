@@ -1,0 +1,66 @@
+{
+  "formatVersion": 1,
+  "metadata": {
+    "name": "SpatialAudio",
+    "generator": "ANTERAY AudioTest 13H",
+    "timestamp": 1797049740
+  },
+  "entities": [
+    {
+      "id": 1,
+      "name": "SpatialListener",
+      "components": {
+        "Transform": { "position": [0, 1.5, 0], "rotation": [0, 0, 0, 1], "scale": [1, 1, 1] },
+        "Camera": { "fovDegrees": 60.0, "nearPlane": 0.1, "farPlane": 500.0, "primary": true },
+        "AudioListener": { "active": true, "priority": 10, "estimateVelocity": true }
+      }
+    },
+    {
+      "id": 2,
+      "name": "LinearAttenuationLeft",
+      "components": {
+        "Transform": { "position": [-6, 1.5, -2], "rotation": [0, 0, 0, 1], "scale": [1, 1, 1] },
+        "AudioSource": {
+          "clipPath": "projects/AudioTest/Assets/Audio/test-signals/sine_440hz_48k_mono.wav",
+          "volume": 0.6, "pitch": 1.0, "loop": true, "playOnStart": true, "spatialized": true,
+          "attenuationModel": 0, "referenceDistanceMeters": 1.0, "maxDistanceMeters": 20.0, "rolloffFactor": 1.0,
+          "dopplerEnabled": true, "dopplerFactor": 1.0, "enabled": true
+        }
+      }
+    },
+    {
+      "id": 3,
+      "name": "InverseAttenuationRight",
+      "components": {
+        "Transform": { "position": [6, 1.5, -2], "rotation": [0, 0, 0, 1], "scale": [1, 1, 1] },
+        "AudioSource": {
+          "clipPath": "projects/AudioTest/Assets/Audio/spatial/beacon_48k_mono.wav",
+          "volume": 0.8, "pitch": 1.0, "loop": true, "playOnStart": true, "spatialized": true,
+          "attenuationModel": 1, "referenceDistanceMeters": 1.0, "maxDistanceMeters": 30.0, "rolloffFactor": 1.0,
+          "dopplerEnabled": true, "dopplerFactor": 1.0, "enabled": true
+        }
+      }
+    },
+    {
+      "id": 4,
+      "name": "ExponentialAttenuationFar",
+      "components": {
+        "Transform": { "position": [0, 1.5, -12], "rotation": [0, 0, 0, 1], "scale": [1, 1, 1] },
+        "AudioSource": {
+          "clipPath": "projects/AudioTest/Assets/Audio/ambient/wind_loop_48k_mono.wav",
+          "volume": 0.7, "pitch": 1.0, "loop": true, "playOnStart": true, "spatialized": true,
+          "attenuationModel": 2, "referenceDistanceMeters": 2.0, "maxDistanceMeters": 40.0, "rolloffFactor": 1.5,
+          "dopplerEnabled": false, "dopplerFactor": 1.0, "enabled": true
+        }
+      }
+    },
+    {
+      "id": 5,
+      "name": "OrbitingDopplerController",
+      "components": {
+        "Transform": { "position": [0, 0, 0], "rotation": [0, 0, 0, 1], "scale": [1, 1, 1] },
+        "Script": { "scriptName": "projects/AudioTest/Scripts/SpatialTest.lua", "enabled": true, "updateInterval": 0.0 }
+      }
+    }
+  ]
+}

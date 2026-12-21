@@ -47,8 +47,13 @@ class AssetManager;
 class SceneRenderer;
 } // namespace eng::render
 
+namespace eng::audio {
+class AudioSystem;
+} // namespace eng::audio
+
 namespace eng::editor {
 
+class AudioEditorService;
 class SelectionModel;
 class EditorCamera;
 class EditorEngine;
@@ -59,6 +64,8 @@ struct EditorContext {
     world::World* world{nullptr};
     framework::Conductor* conductor{nullptr};
     framework::RuntimeSession* runtimeSession{nullptr};
+    audio::AudioSystem* audioSystem{nullptr};
+    AudioEditorService* audioService{nullptr};
     rhi::RhiDevice* rhiDevice{nullptr};
     render::AssetManager* assetManager{nullptr};
     render::SceneRenderer* sceneRenderer{nullptr};

@@ -4,6 +4,8 @@
 
 add_library(engine_framework STATIC
     src/async_scene_loader.cpp
+    src/audio_components.cpp
+    src/audio_script_bindings.cpp
     src/character_animation.cpp
     src/character_components.cpp
     src/character_controller.cpp
@@ -36,5 +38,6 @@ target_link_libraries(engine_framework
         anteray::engine_physics
         anteray::engine_render
         anteray::engine_anim
+        anteray::engine_audio
         anteray::engine_script
 )
