@@ -17,7 +17,8 @@ AudioSource::~AudioSource() noexcept {
 
 AudioSource::AudioSource(AudioSource&& other) noexcept
     : audioSystem_(other.audioSystem_), clip_(other.clip_), activeVoice_(other.activeVoice_),
-      volume_(other.volume_), pitch_(other.pitch_), loop_(other.loop_), state_(other.state_) {
+      bus_(other.bus_), volume_(other.volume_), pitch_(other.pitch_), loop_(other.loop_),
+      state_(other.state_), spatial_(other.spatial_) {
     other.audioSystem_ = nullptr;
     other.clip_ = {};
     other.activeVoice_ = {};
@@ -34,6 +35,8 @@ AudioSource& AudioSource::operator=(AudioSource&& other) noexcept {
         pitch_ = other.pitch_;
         loop_ = other.loop_;
         state_ = other.state_;
+        bus_ = other.bus_;
+        spatial_ = other.spatial_;
 
         other.audioSystem_ = nullptr;
         other.clip_ = {};

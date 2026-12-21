@@ -5,11 +5,13 @@
 #include "audio/audio_effect.h"
 #include "audio/audio_source.h"
 #include "audio/audio_system.h"
+#include "core/assert.h"
 
 #include <array>
 #include <cmath>
 #include <cstdlib>
 #include <iostream>
+#include <utility>
 #include <vector>
 
 #define TEST_CHECK(cond)                                                                           \
@@ -92,6 +94,70 @@ void testNestedBusRoutingAndGainHierarchy() {
 
     audio.shutdown();
     std::cout << "[PASS] testNestedBusRoutingAndGainHierarchy\n";
+}
+
+void testAudioSourceMovePreservesBusAndSpatialPlayback() {
+    eng::audio::AudioSystem audio;
+    ENG_VERIFY(audio.initialize(makeNullConfig()).hasValue(),
+               "NullAudio initialization must succeed");
+
+    const auto bus = audio.createBus("MoveSfx");
+    ENG_VERIFY(bus.hasValue(), "The regression needs a dedicated audio bus");
+    const std::array<float, 4> pcm{0.5F, 0.5F, 0.5F, 0.5F};
+    const auto clip = audio.createClip(
+        {.sampleRateHz = 48000U, .channels = 1U, .frameCount = 4U, .floatSamples = pcm});
+    ENG_VERIFY(clip.hasValue(), "The regression needs a valid constant PCM clip");
+
+    const auto configure = [&](eng::audio::AudioSource& source) {
+        source.setClip(clip.value());
+        source.setBus(bus.value());
+        source.setLooping(true);
+        source.setSpatialConfig({
+            .spatialized = true,
+            .position = eng::Vec3(1.0F, 0.0F, 0.0F),
+            .referenceDistanceMeters = 1.0F,
+            .maxDistanceMeters = 10.0F,
+            .dopplerEnabled = false,
+        });
+    };
+    const auto checkPlayback = [&](eng::audio::AudioSource& source) {
+        ENG_VERIFY(audio.setBusMuted(bus.value(), true).hasValue(),
+                   "The source bus must be muted before playback");
+        ENG_VERIFY(source.play().hasValue(), "The moved source must be playable");
+
+        std::array<float, 8> out{};
+        audio.renderMixForTesting(out.data(), 4U, 2U);
+        for (float sample : out) {
+            ENG_VERIFY(std::fabs(sample) < kEps,
+                       "The moved source must remain routed to the muted bus");
+        }
+
+        ENG_VERIFY(audio.setBusMuted(bus.value(), false).hasValue(),
+                   "The source bus must be unmuted before checking pan");
+        audio.renderMixForTesting(out.data(), 4U, 2U);
+        ENG_VERIFY(std::fabs(out[0]) < kEps,
+                   "The moved source must stay silent in the left channel");
+        ENG_VERIFY(std::fabs(out[1] - 0.5F) < kEps,
+                   "The moved source must retain its right-channel pan");
+
+        source.stop();
+        audio.renderMixForTesting(out.data(), 4U, 2U);
+        audio.update();
+    };
+
+    eng::audio::AudioSource original(&audio);
+    configure(original);
+    eng::audio::AudioSource moved(std::move(original));
+    checkPlayback(moved);
+
+    eng::audio::AudioSource incoming(&audio);
+    configure(incoming);
+    eng::audio::AudioSource assigned(&audio);
+    assigned.setBus(audio.getMasterBus());
+    assigned = std::move(incoming);
+    checkPlayback(assigned);
+
+    std::cout << "[PASS] testAudioSourceMovePreservesBusAndSpatialPlayback\n";
 }
 
 void testMuteSoloCycleAndBusRemoval() {
@@ -287,6 +353,7 @@ void testMixerLongDurationStabilityAndClipping() {
 
 int main() {
     testNestedBusRoutingAndGainHierarchy();
+    testAudioSourceMovePreservesBusAndSpatialPlayback();
     testMuteSoloCycleAndBusRemoval();
     testLowPassHighPassAndEffectSlots();
     testMixerLongDurationStabilityAndClipping();
