@@ -524,8 +524,8 @@ void testRenderRateIndependentOfDeviceRate(const std::filesystem::path& tempDir)
     auto backend = std::make_unique<MockControllableBackend>(kRenderRate);
     auto* mock = backend.get();
     eng::audio::AudioSystem audio;
-    TEST_CHECK(audio.initializeWithBackend(std::move(backend), makeNullConfig(8U, 44100U))
-                   .hasValue());
+    TEST_CHECK(
+        audio.initializeWithBackend(std::move(backend), makeNullConfig(8U, 44100U)).hasValue());
     TEST_CHECK(audio.getCapabilities().nativeSampleRateHz == 44100U);
 
     const auto stream = audio.createStream({.filePath = path, .bufferFrames = 1024U});
